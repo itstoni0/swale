@@ -16,6 +16,12 @@ The policy sets `Resource` to `*`.
 
 The policy does not allow `s3:GetObject`.
 Discovery does not read S3 object bytes.
+HeadBucket reads the bucket Region.
+The IAM action for HeadBucket is `s3:ListBucket`.
+The action `s3:List*` allows `s3:ListBucket`.
+The policy does not add an action for HeadBucket.
+HeadObject is not a discovery call.
+The IAM action for HeadObject is `s3:GetObject`.
 
 ```json
 {
