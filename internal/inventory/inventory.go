@@ -2,6 +2,10 @@
 //
 // The inventory never holds a secret value.
 // A secret-bearing attribute keeps its name, and its value is Redacted.
+//
+// FileStore keeps one document for each resource.
+// Each document has one or more versions.
+// A write adds a version only when the document changes.
 package inventory
 
 import (
