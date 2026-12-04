@@ -140,7 +140,7 @@ func Open(dir string) (*FileStore, error) {
 		if !errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("open store: %w", err)
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, fmt.Errorf("open store: %w", err)
 		}
 		return &FileStore{dir: dir}, nil
@@ -408,9 +408,16 @@ var marshalVersion = func(line versionLine) ([]byte, error) {
 	return json.Marshal(line)
 }
 
+// syncFile is one version file.
+// Sync makes a write durable.
+type syncFile interface {
+	io.WriteCloser
+	Sync() error
+}
+
 // openAppend opens a resource file for an append.
-var openAppend = func(path string) (io.WriteCloser, error) {
-	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+var openAppend = func(path string) (syncFile, error) {
+	return os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 }
 
 func writeVersion(path string, rec Record) error {
@@ -430,14 +437,23 @@ func writeVersion(path string, rec Record) error {
 	return appendFile(path, payload)
 }
 
+// appendFile appends one version line.
+// appendFile syncs the file before it closes the file.
+// A successful call returns the close error.
 func appendFile(path string, payload []byte) error {
 	file, err := openAppend(path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	_, err = file.Write(payload)
-	return err
+	if _, err := file.Write(payload); err != nil {
+		_ = file.Close()
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 func fileName(id string) string {

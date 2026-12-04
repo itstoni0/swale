@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +219,60 @@ func TestOpen(t *testing.T) {
 			t.Fatalf("Open: error %v, want a create error", err)
 		}
 	})
+}
+
+func TestStoreModes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not record a POSIX file mode")
+	}
+	dir := filepath.Join(t.TempDir(), "store")
+	st, err := inventory.Open(dir)
+	if err != nil {
+		t.Fatalf("Open: unexpected error: %v", err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("directory mode %o, want 700", info.Mode().Perm())
+	}
+	mustPut(t, st, changeFor(vpc(inventory.StatusManaged)))
+	fileInfo, err := os.Stat(versionFile(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("file mode %o, want 600", fileInfo.Mode().Perm())
+	}
+}
+
+func TestHashedNameStaysInStore(t *testing.T) {
+	st, dir := openStore(t)
+	res := vpc(inventory.StatusManaged)
+	res.ID = "../outside/../../vpc/secret"
+	rec, added := mustPut(t, st, changeFor(res))
+	if !added {
+		t.Fatal("Put: added = false, want true")
+	}
+	if !strings.Contains(rec.ID, "/") || !strings.Contains(rec.ID, "..") {
+		t.Fatalf("id %q does not keep the path text", rec.ID)
+	}
+	path := versionFile(t, dir)
+	if filepath.Clean(filepath.Dir(path)) != filepath.Clean(dir) {
+		t.Fatalf("file %s is not inside %s", path, dir)
+	}
+	name := filepath.Base(path)
+	if strings.Contains(name, "/") || strings.Contains(name, `\`) || strings.Contains(name, "..") {
+		t.Fatalf("file name %q leaves the store directory", name)
+	}
+	got, err := st.Get(context.Background(), rec.ID)
+	if err != nil {
+		t.Fatalf("Get: unexpected error: %v", err)
+	}
+	if got.Resource.ID != res.ID {
+		t.Fatalf("id %q, want %q", got.Resource.ID, res.ID)
+	}
 }
 
 func TestPutRecordsVersion(t *testing.T) {

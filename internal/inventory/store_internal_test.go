@@ -3,7 +3,6 @@ package inventory
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"strings"
 	"testing"
@@ -19,7 +18,25 @@ func (failWrite) Write([]byte) (int, error) {
 	return 0, errors.New("write failed")
 }
 
+func (failWrite) Sync() error { return nil }
+
 func (failWrite) Close() error { return nil }
+
+type failSync struct{}
+
+func (failSync) Write(p []byte) (int, error) { return len(p), nil }
+
+func (failSync) Sync() error { return errors.New("sync failed") }
+
+func (failSync) Close() error { return nil }
+
+type failClose struct{}
+
+func (failClose) Write(p []byte) (int, error) { return len(p), nil }
+
+func (failClose) Sync() error { return nil }
+
+func (failClose) Close() error { return errors.New("close failed") }
 
 func sampleChange() Change {
 	return Change{
@@ -47,7 +64,7 @@ func TestPutReturnsEncodeError(t *testing.T) {
 	marshalVersion = func(versionLine) ([]byte, error) {
 		return nil, errors.New("encode failed")
 	}
-	openAppend = func(string) (io.WriteCloser, error) {
+	openAppend = func(string) (syncFile, error) {
 		t.Errorf("append ran after an encode error")
 		return failWrite{}, nil
 	}
@@ -76,7 +93,7 @@ func TestPutReturnsEncodeError(t *testing.T) {
 func TestPutReturnsWriteError(t *testing.T) {
 	orig := openAppend
 	t.Cleanup(func() { openAppend = orig })
-	openAppend = func(string) (io.WriteCloser, error) {
+	openAppend = func(string) (syncFile, error) {
 		return failWrite{}, nil
 	}
 
@@ -98,6 +115,48 @@ func TestPutReturnsWriteError(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("store has %d files, want 0", len(entries))
+	}
+}
+
+func TestPutReturnsSyncError(t *testing.T) {
+	orig := openAppend
+	t.Cleanup(func() { openAppend = orig })
+	openAppend = func(string) (syncFile, error) {
+		return failSync{}, nil
+	}
+
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, added, err := st.Put(context.Background(), sampleChange())
+	if err == nil || added {
+		t.Fatalf("Put: added %v error %v", added, err)
+	}
+	if !strings.Contains(err.Error(), "sync failed") {
+		t.Fatalf("Put: error %q", err)
+	}
+}
+
+func TestPutReturnsCloseError(t *testing.T) {
+	orig := openAppend
+	t.Cleanup(func() { openAppend = orig })
+	openAppend = func(string) (syncFile, error) {
+		return failClose{}, nil
+	}
+
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, added, err := st.Put(context.Background(), sampleChange())
+	if err == nil || added {
+		t.Fatalf("Put: added %v error %v", added, err)
+	}
+	if !strings.Contains(err.Error(), "close failed") {
+		t.Fatalf("Put: error %q", err)
 	}
 }
 
