@@ -173,7 +173,7 @@ func TestCreateVpcMakesNoCall(t *testing.T) {
 }
 
 func TestAllowlist(t *testing.T) {
-	allowed := []string{"DescribeVpcs", "ListBuckets", "GetCallerIdentity", "Describe", "List", "Get"}
+	allowed := []string{"DescribeVpcs", "ListBuckets", "GetCallerIdentity", "HeadBucket", "Describe", "List", "Get"}
 	for _, name := range allowed {
 		t.Run(name, func(t *testing.T) {
 			called := false
@@ -202,6 +202,9 @@ func TestAllowlist(t *testing.T) {
 		"GetFederationToken",
 		"GetDelegatedAccessToken",
 		"GetWebIdentityToken",
+		"HeadObject",
+		"Head",
+		"HeadBucketExtra",
 	}
 	for _, name := range refused {
 		t.Run(name, func(t *testing.T) {

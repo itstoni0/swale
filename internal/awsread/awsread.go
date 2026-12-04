@@ -26,6 +26,15 @@ var ErrNotReadOnly = errors.New("operation is not read-only")
 // An operation name must start with one prefix.
 var readOnlyPrefixes = []string{"Describe", "List", "Get"}
 
+// allowedExact lists read-only operation names.
+// Each name is an exact match.
+// These names do not use a prefix from readOnlyPrefixes.
+// HeadBucket reads the bucket Region.
+// The list does not include HeadObject.
+var allowedExact = []string{
+	"HeadBucket",
+}
+
 // blockedOperations start with Get.
 // Each operation returns a credential.
 // A credential is not a read.
@@ -154,6 +163,11 @@ func allowedOperation(name string) bool {
 	for _, blocked := range blockedOperations {
 		if name == blocked {
 			return false
+		}
+	}
+	for _, exact := range allowedExact {
+		if name == exact {
+			return true
 		}
 	}
 	for _, prefix := range readOnlyPrefixes {

@@ -27,10 +27,12 @@ The emulator serves HTTPS with a self-signed certificate.
 The script `scripts/emulator-smoke.sh` runs the smoke check.
 The smoke check runs `aws sts get-caller-identity` and `aws ec2 describe-vpcs`.
 Both calls are read-only.
-The job also runs `go test -tags emulator ./internal/awsread/ ./internal/discover/network/`.
+The job also runs `go test -tags emulator ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/`.
 The awsread test calls `sts:GetCallerIdentity` through the AWS SDK for Go v2.
 The network test creates a small network with the AWS CLI.
 The network test then reads that network.
+The S3 test creates two buckets and then reads their settings.
+The IAM test creates two roles and then reads their settings.
 The job uses dummy credentials only, and it reads no secret.
 
 ## Fidelity scores
