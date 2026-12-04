@@ -178,6 +178,7 @@ jobs:
 
       # The unit test job does not pass the emulator build tag.
       # This step runs the read-only access layer against the emulator.
+      # This step also runs network discovery against the emulator.
       - name: Run the emulator test
         shell: bash
         run: |
@@ -192,7 +193,7 @@ jobs:
           export AWS_CONFIG_FILE=/dev/null
           export AWS_SHARED_CREDENTIALS_FILE=/dev/null
           export AWS_EC2_METADATA_DISABLED=true
-          go test -tags emulator -count=1 -timeout 180s ./internal/awsread/
+          go test -tags emulator -count=1 -timeout 180s ./internal/awsread/ ./internal/discover/network/
 
       # Show the log and stop the emulator with SIGTERM.
       # A clean stop removes the CA file.
