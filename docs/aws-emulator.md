@@ -27,7 +27,7 @@ The emulator serves HTTPS with a self-signed certificate.
 The script `scripts/emulator-smoke.sh` runs the smoke check.
 The smoke check runs `aws sts get-caller-identity` and `aws ec2 describe-vpcs`.
 Both calls are read-only.
-The job also runs `go test -tags emulator -p 1 ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/startup/`.
+The job also runs `go test -tags emulator -p 1 -count=1 -timeout 300s ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/discover/ecs/ ./internal/discover/alb/ ./internal/discover/rds/ ./internal/startup/`.
 The packages share one emulator.
 The test runs one package at a time.
 The awsread test calls `sts:GetCallerIdentity` through the AWS SDK for Go v2.
@@ -35,6 +35,9 @@ The network test creates a small network with the AWS CLI.
 The network test then reads that network.
 The S3 test creates two buckets and then reads their settings.
 The IAM test creates two roles and then reads their settings.
+The ECS test creates one cluster and one service and then reads them.
+The ALB test creates one application load balancer and then reads it.
+The RDS test creates one DB instance and then reads it.
 The startup test creates one VPC, one S3 bucket, and one IAM role.
 The startup test loads those resources into a file store.
 The second load writes zero new versions.

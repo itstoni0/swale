@@ -11,8 +11,11 @@ import (
 	"fmt"
 
 	"github.com/itstoni0/swale/internal/awsread"
+	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/discover/ecs"
 	"github.com/itstoni0/swale/internal/discover/iam"
 	"github.com/itstoni0/swale/internal/discover/network"
+	"github.com/itstoni0/swale/internal/discover/rds"
 	"github.com/itstoni0/swale/internal/discover/s3"
 	"github.com/itstoni0/swale/internal/inventory"
 )
@@ -71,6 +74,9 @@ func DefaultDiscoverers() []Discoverer {
 		AsDiscoverer(network.Discover),
 		AsDiscoverer(s3.Discover),
 		AsDiscoverer(iam.Discover),
+		ecs.Discover,
+		alb.Discover,
+		rds.Discover,
 	}
 }
 

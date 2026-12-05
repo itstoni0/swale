@@ -181,6 +181,7 @@ jobs:
       # This step also runs network discovery against the emulator.
       # This step also runs S3 and IAM discovery against the emulator.
       # This step also runs the startup load against the emulator.
+      # This step also runs ECS, ALB, and RDS discovery against the emulator.
       # The packages share one emulator.
       # The test runs one package at a time.
       - name: Run the emulator test
@@ -197,7 +198,7 @@ jobs:
           export AWS_CONFIG_FILE=/dev/null
           export AWS_SHARED_CREDENTIALS_FILE=/dev/null
           export AWS_EC2_METADATA_DISABLED=true
-          go test -tags emulator -p 1 -count=1 -timeout 300s ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/startup/
+          go test -tags emulator -p 1 -count=1 -timeout 300s ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/discover/ecs/ ./internal/discover/alb/ ./internal/discover/rds/ ./internal/startup/
 
       # Show the log and stop the emulator with SIGTERM.
       # A clean stop removes the CA file.
