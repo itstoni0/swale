@@ -1,0 +1,324 @@
+// Package catalog maps an inventory resource type to a catalog module.
+//
+// A mapping stores a module source, an exact version, the module inputs, and the resource address.
+// The import step needs that address.
+// A mapping does not store module source code.
+//
+// The built-in mappings are Go values.
+// A Go value is data.
+// A user adds a mapping with the same Entry values.
+// The package does not read a file and does not add a dependency.
+package catalog
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// These are the built-in catalog names.
+const (
+	NamePublic    = "terraform-aws-modules"
+	NameGruntwork = "gruntwork"
+)
+
+// These errors tell why Validate or Merge refused a mapping.
+var (
+	ErrNoName          = errors.New("catalog has no name")
+	ErrEmptyType       = errors.New("resource type is empty")
+	ErrNoVersion       = errors.New("module entry has no version pin")
+	ErrVersionRange    = errors.New("module version is not an exact pin")
+	ErrBadSource       = errors.New("module source is not a git source URL")
+	ErrNoAddress       = errors.New("entry has no resource address")
+	ErrBadAddress      = errors.New("resource address is not valid")
+	ErrNoReason        = errors.New("entry has no reason")
+	ErrReason          = errors.New("module entry with an address has a reason")
+	ErrRawField        = errors.New("raw entry has a module field")
+	ErrSourceOnlyInput = errors.New("source entry with no address has an input")
+	ErrBadInput        = errors.New("module input is not valid")
+	ErrDuplicateInput  = errors.New("module input is duplicated")
+)
+
+// exactVersion matches one exact version.
+// A leading v is allowed for a git tag.
+// A range, a wildcard, and a pre-release are not a match.
+var exactVersion = regexp.MustCompile(`^v?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$`)
+
+// exactAddress matches one resource address.
+// The address may end with the count index [0].
+var exactAddress = regexp.MustCompile(`^aws_[a-z0-9_]+(?:\.[a-z0-9_]+)+(?:\[0\])?$`)
+
+// attributeFrom matches one inventory attribute name.
+var attributeFrom = regexp.MustCompile(`^attribute:[a-z][a-z0-9_]*$`)
+
+// linkFrom matches one inventory link.
+// The form is link:<relation>:<resource type>.
+var linkFrom = regexp.MustCompile(`^link:[a-z][a-z0-9_]*:aws_[a-z0-9_]+$`)
+
+// inputName matches one module input name.
+var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// Mapping is one catalog.
+// Entries is keyed by the inventory resource type.
+type Mapping struct {
+	Name    string
+	Entries map[string]Entry
+}
+
+// Entry is the catalog reference for one resource type.
+type Entry struct {
+	// Source is the module source URL.
+	// Source is empty when the entry uses the raw provider resource.
+	Source string
+	// Version is an exact pin.
+	// Version is empty when the entry uses the raw provider resource.
+	Version string
+	// Address is the resource address.
+	// For a module, Address is the address inside the module.
+	// For a raw provider resource, Address is the address in the unit.
+	// Address is empty when the entry only stores a module source.
+	Address string
+	// Inputs maps inventory values to module input names.
+	Inputs []Input
+	// Reason tells why the entry uses a raw provider resource.
+	// Reason also tells why a module entry has no address.
+	Reason string
+}
+
+// Input maps one inventory value to one module input.
+type Input struct {
+	// From names the inventory value.
+	// id, arn, region, account, and tags are resource fields.
+	// attribute:<name> is one attribute.
+	// link:<relation>:<type> is the target ID of each matching link.
+	From string
+	// To is the module input name.
+	To string
+}
+
+// Lookup returns a copy of the entry for resourceType.
+func (m Mapping) Lookup(resourceType string) (Entry, bool) {
+	entry, ok := m.Entries[resourceType]
+	if !ok {
+		return Entry{}, false
+	}
+	return cloneEntry(entry), true
+}
+
+// Validate checks the catalog rules.
+// A module entry needs an exact version pin.
+// A range is not a pin.
+// A raw entry needs an address and a reason.
+// A module entry that only stores a source needs a reason and no address.
+func Validate(m Mapping) error {
+	if strings.TrimSpace(m.Name) == "" {
+		return wrap("", ErrNoName)
+	}
+	types := slices.Sorted(maps.Keys(m.Entries))
+	for _, resourceType := range types {
+		if err := validateEntry(resourceType, m.Entries[resourceType]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Merge returns a new mapping.
+// The result keeps the base name.
+// A user entry replaces an entry with the same resource type.
+// A user entry with a new resource type is added.
+// Merge does not change base or user.
+func Merge(base, user Mapping) (Mapping, error) {
+	out := clone(base)
+	if len(user.Entries) == 0 {
+		if err := Validate(out); err != nil {
+			return Mapping{}, err
+		}
+		return out, nil
+	}
+	if out.Entries == nil {
+		out.Entries = make(map[string]Entry, len(user.Entries))
+	}
+	for resourceType, entry := range user.Entries {
+		out.Entries[resourceType] = cloneEntry(entry)
+	}
+	if err := Validate(out); err != nil {
+		return Mapping{}, err
+	}
+	return out, nil
+}
+
+func validateEntry(resourceType string, entry Entry) error {
+	if strings.TrimSpace(resourceType) == "" {
+		return wrap("", ErrEmptyType)
+	}
+	if strings.TrimSpace(entry.Source) == "" {
+		if entry.Source != "" {
+			return wrap(resourceType, ErrBadSource)
+		}
+		return validateRaw(resourceType, entry)
+	}
+	return validateModule(resourceType, entry)
+}
+
+func validateRaw(resourceType string, entry Entry) error {
+	if entry.Version != "" {
+		return wrap(resourceType, ErrRawField)
+	}
+	if len(entry.Inputs) != 0 {
+		return wrap(resourceType, ErrRawField)
+	}
+	if strings.TrimSpace(entry.Reason) == "" {
+		return wrap(resourceType, ErrNoReason)
+	}
+	if err := validateAddress(resourceType, entry.Address); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateModule(resourceType string, entry Entry) error {
+	if !validSource(entry.Source) {
+		return wrap(resourceType, ErrBadSource)
+	}
+	if entry.Version == "" {
+		return wrap(resourceType, ErrNoVersion)
+	}
+	if !exactVersion.MatchString(entry.Version) {
+		return wrap(resourceType, ErrVersionRange)
+	}
+	if entry.Address == "" {
+		if strings.TrimSpace(entry.Reason) == "" {
+			return wrap(resourceType, ErrNoReason)
+		}
+		if len(entry.Inputs) != 0 {
+			return wrap(resourceType, ErrSourceOnlyInput)
+		}
+		return nil
+	}
+	if entry.Reason != "" {
+		return wrap(resourceType, ErrReason)
+	}
+	if err := validateAddress(resourceType, entry.Address); err != nil {
+		return err
+	}
+	return validateInputs(resourceType, entry.Inputs)
+}
+
+func validateAddress(resourceType, address string) error {
+	if address == "" {
+		return wrap(resourceType, ErrNoAddress)
+	}
+	if !strings.HasPrefix(address, resourceType+".") {
+		return wrap(resourceType, ErrBadAddress)
+	}
+	if !exactAddress.MatchString(address) {
+		return wrap(resourceType, ErrBadAddress)
+	}
+	return nil
+}
+
+func validateInputs(resourceType string, inputs []Input) error {
+	seenFrom := make(map[string]struct{}, len(inputs))
+	seenTo := make(map[string]struct{}, len(inputs))
+	for i, input := range inputs {
+		if !validFrom(input.From) {
+			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrBadInput))
+		}
+		if !inputName.MatchString(input.To) {
+			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrBadInput))
+		}
+		if _, ok := seenFrom[input.From]; ok {
+			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrDuplicateInput))
+		}
+		if _, ok := seenTo[input.To]; ok {
+			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrDuplicateInput))
+		}
+		seenFrom[input.From] = struct{}{}
+		seenTo[input.To] = struct{}{}
+	}
+	return nil
+}
+
+func validFrom(from string) bool {
+	switch from {
+	case "id", "arn", "region", "account", "tags":
+		return true
+	}
+	if attributeFrom.MatchString(from) {
+		return true
+	}
+	return linkFrom.MatchString(from)
+}
+
+func validSource(source string) bool {
+	if strings.TrimSpace(source) != source {
+		return false
+	}
+	if strings.Contains(source, "?") {
+		return false
+	}
+	if strings.Contains(source, ".tf") {
+		return false
+	}
+	if strings.HasPrefix(source, "file:") {
+		return false
+	}
+	if strings.HasPrefix(source, "/") {
+		return false
+	}
+	if strings.HasPrefix(source, ".") {
+		return false
+	}
+	body, ok := cutSource(source)
+	if !ok {
+		return false
+	}
+	if body == "" {
+		return false
+	}
+	if strings.HasPrefix(body, "/") {
+		return false
+	}
+	if strings.HasPrefix(body, ".") {
+		return false
+	}
+	return strings.Contains(body, ".git")
+}
+
+func cutSource(source string) (string, bool) {
+	if body, ok := strings.CutPrefix(source, "https://"); ok {
+		return body, true
+	}
+	if body, ok := strings.CutPrefix(source, "git::"); ok {
+		return body, true
+	}
+	return "", false
+}
+
+func wrap(resourceType string, err error) error {
+	if resourceType == "" {
+		return fmt.Errorf("validate catalog: %w", err)
+	}
+	return fmt.Errorf("validate catalog: %s: %w", resourceType, err)
+}
+
+func clone(m Mapping) Mapping {
+	out := Mapping{Name: m.Name}
+	if len(m.Entries) == 0 {
+		return out
+	}
+	out.Entries = make(map[string]Entry, len(m.Entries))
+	for resourceType, entry := range m.Entries {
+		out.Entries[resourceType] = cloneEntry(entry)
+	}
+	return out
+}
+
+func cloneEntry(entry Entry) Entry {
+	entry.Inputs = slices.Clone(entry.Inputs)
+	return entry
+}
