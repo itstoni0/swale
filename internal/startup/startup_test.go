@@ -324,10 +324,17 @@ func TestAsDiscoverer(t *testing.T) {
 
 func TestDefaultDiscoverers(t *testing.T) {
 	list := startup.DefaultDiscoverers()
-	if len(list) != 3 {
-		t.Fatalf("discoverers %d, want 3", len(list))
+	if len(list) != 6 {
+		t.Fatalf("discoverers %d, want 6", len(list))
 	}
-	wants := []string{"discover network", "discover buckets", "discover roles"}
+	wants := []string{
+		"discover network",
+		"discover buckets",
+		"discover roles",
+		"discover ecs",
+		"discover load balancers",
+		"discover databases",
+	}
 	for i, discover := range list {
 		if discover == nil {
 			t.Fatalf("discoverer %d is nil", i+1)
