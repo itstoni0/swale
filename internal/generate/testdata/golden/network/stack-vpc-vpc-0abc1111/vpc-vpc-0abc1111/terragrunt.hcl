@@ -1,0 +1,24 @@
+# Generated unit.
+# This unit imports an existing resource.
+
+terraform {
+  source = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0"
+}
+
+inputs = {
+  cidr             = "10.1.0.0/16"
+  instance_tenancy = "default"
+  region           = "us-east-1"
+  tags             = { Name = "app" }
+}
+
+generate "imports" {
+  path      = "imports.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = <<-EOT
+import {
+  to = aws_vpc.this[0]
+  id = "vpc-0abc1111"
+}
+EOT
+}

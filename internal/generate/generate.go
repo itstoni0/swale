@@ -1,0 +1,218 @@
+// Package generate writes Terragrunt units for unmanaged resources.
+//
+// Write reads an inventory and a catalog.
+// Write fills module inputs from inventory attributes.
+// Write adds Terraform import blocks through a Terragrunt generate block.
+// Write groups linked resources into a stack.
+// Write does not write a secret value.
+// Write does not replace an existing file.
+package generate
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/itstoni0/swale/internal/catalog"
+	"github.com/itstoni0/swale/internal/inventory"
+)
+
+// These errors tell why Write refused the call.
+var (
+	ErrEmptyDir     = errors.New("output path is empty")
+	ErrNotDirectory = errors.New("output path is not a directory")
+	ErrExists       = errors.New("output file exists")
+	ErrConvert      = errors.New("value does not convert")
+	ErrResource     = errors.New("resource is not valid")
+)
+
+// Report is the result of one generation.
+type Report struct {
+	Files    []string
+	Stacks   []string
+	Units    []string
+	Unmapped []Item
+	Skipped  []Item
+}
+
+// Item is one skipped resource or one unmapped attribute.
+type Item struct {
+	Type   string
+	ID     string
+	Name   string
+	Reason string
+}
+
+type planned struct {
+	rel  string
+	body string
+}
+
+// Write writes Terragrunt units for unmanaged resources.
+// Write reads inv and mapping.
+// Write creates files under dir.
+// Write does not change inv.
+// Write returns ErrExists when a target file is already present.
+// The error text contains that path.
+// Write returns ErrConvert when a value does not convert.
+// Write does not write a file when it returns an error.
+func Write(dir string, inv inventory.Inventory, mapping catalog.Mapping) (Report, error) {
+	if strings.TrimSpace(dir) == "" {
+		return Report{}, fmt.Errorf("generate units: %w", ErrEmptyDir)
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		return Report{}, fmt.Errorf("generate units: %w: %s", ErrNotDirectory, dir)
+	case err != nil && !os.IsNotExist(err):
+		return Report{}, fmt.Errorf("generate units: %w", err)
+	}
+	if err := catalog.Validate(mapping); err != nil {
+		return Report{}, fmt.Errorf("generate units: %w", err)
+	}
+
+	selected, skipped, err := selectResources(inv, mapping)
+	if err != nil {
+		return Report{}, err
+	}
+	files, report, err := plan(selected, mapping)
+	if err != nil {
+		return Report{}, err
+	}
+	report.Skipped = skipped
+	sortReport(&report)
+	if err := writeFiles(dir, files); err != nil {
+		return Report{}, err
+	}
+	return report, nil
+}
+
+func selectResources(inv inventory.Inventory, mapping catalog.Mapping) ([]inventory.Resource, []Item, error) {
+	var selected []inventory.Resource
+	var skipped []Item
+	for _, res := range inv.Resources {
+		if res.Type == "" || res.ID == "" {
+			return nil, nil, fmt.Errorf("generate units: %w", ErrResource)
+		}
+		switch res.Managed {
+		case inventory.StatusManaged:
+			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: "resource is managed"})
+			continue
+		case inventory.StatusUnknown:
+			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: "resource is unknown"})
+			continue
+		case inventory.StatusUnmanaged:
+		default:
+			return nil, nil, fmt.Errorf("generate units: %s %s: %w", res.Type, res.ID, ErrResource)
+		}
+		entry, ok := mapping.Lookup(res.Type)
+		if !ok {
+			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: "catalog has no entry"})
+			continue
+		}
+		if entry.Address == "" {
+			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: "entry has no resource address"})
+			continue
+		}
+		selected = append(selected, res)
+	}
+	return selected, skipped, nil
+}
+
+func plan(selected []inventory.Resource, mapping catalog.Mapping) ([]planned, Report, error) {
+	names := assignNames(selected)
+	var files []planned
+	var report Report
+	for _, group := range components(selected) {
+		stack := ""
+		if len(group) > 1 {
+			root := stackRoot(group)
+			stack = "stack-" + names[resKey{root.Type, root.ID}]
+			report.Stacks = append(report.Stacks, stack)
+		}
+		var unitNames []string
+		for _, res := range group {
+			entry, _ := mapping.Lookup(res.Type)
+			attrs, consumed, err := buildInputs(res, entry)
+			if err != nil {
+				return nil, Report{}, err
+			}
+			report.Unmapped = append(report.Unmapped, numberedItems(res, consumed)...)
+			unit := names[resKey{res.Type, res.ID}]
+			unitNames = append(unitNames, unit)
+			rel := unitRel(stack, unit)
+			report.Units = append(report.Units, rel)
+			files = append(files, planned{rel: rel, body: unitFile(entry, res.ID, attrs)})
+		}
+		if stack != "" {
+			slices.Sort(unitNames)
+			rel := stack + "/terragrunt.stack.hcl"
+			files = append(files, planned{rel: rel, body: stackFile(unitNames)})
+		}
+	}
+	slices.SortFunc(files, func(a, b planned) int {
+		return strings.Compare(a.rel, b.rel)
+	})
+	report.Files = make([]string, len(files))
+	for i, file := range files {
+		report.Files[i] = file.rel
+	}
+	return files, report, nil
+}
+
+func sortReport(report *Report) {
+	slices.Sort(report.Stacks)
+	slices.Sort(report.Units)
+	sortItems(report.Unmapped)
+	sortItems(report.Skipped)
+}
+
+func sortItems(items []Item) {
+	slices.SortFunc(items, func(a, b Item) int {
+		if a.Type != b.Type {
+			return strings.Compare(a.Type, b.Type)
+		}
+		if a.ID != b.ID {
+			return strings.Compare(a.ID, b.ID)
+		}
+		if a.Name != b.Name {
+			return strings.Compare(a.Name, b.Name)
+		}
+		return strings.Compare(a.Reason, b.Reason)
+	})
+}
+
+func unitRel(stack, unit string) string {
+	if stack == "" {
+		return unit + "/terragrunt.hcl"
+	}
+	return stack + "/" + unit + "/terragrunt.hcl"
+}
+
+func writeFiles(dir string, files []planned) error {
+	if len(files) == 0 {
+		return nil
+	}
+	for _, file := range files {
+		path := filepath.Join(dir, filepath.FromSlash(file.rel))
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("generate units: %w: %s", ErrExists, path)
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("generate units: %w", err)
+		}
+	}
+	for _, file := range files {
+		path := filepath.Join(dir, filepath.FromSlash(file.rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("generate units: %w", err)
+		}
+		if err := os.WriteFile(path, []byte(file.body), 0o644); err != nil {
+			return fmt.Errorf("generate units: %w", err)
+		}
+	}
+	return nil
+}
