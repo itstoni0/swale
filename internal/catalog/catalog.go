@@ -54,12 +54,41 @@ var exactAddress = regexp.MustCompile(`^aws_[a-z0-9_]+(?:\.[a-z0-9_]+)+(?:\[0\])
 // attributeFrom matches one inventory attribute name.
 var attributeFrom = regexp.MustCompile(`^attribute:[a-z][a-z0-9_]*$`)
 
+// indexFrom matches a numbered attribute list.
+// index:<name> matches <name>_1 and <name>_2.
+// index:<name>:<suffix> matches <name>_1_<suffix> and <name>_2_<suffix>.
+var indexFrom = regexp.MustCompile(`^index:[a-z][a-z0-9_]*(?::[a-z][a-z0-9_]*)?$`)
+
 // linkFrom matches one inventory link.
 // The form is link:<relation>:<resource type>.
 var linkFrom = regexp.MustCompile(`^link:[a-z][a-z0-9_]*:aws_[a-z0-9_]+$`)
 
 // inputName matches one module input name.
 var inputName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// These are the HCL types of a module input.
+const (
+	TypeString = "string"
+	TypeBool   = "bool"
+	TypeNumber = "number"
+	TypeList   = "list"
+	TypeMap    = "map"
+)
+
+// These names are the conversions from inventory text to an HCL type.
+const (
+	ConvertBool         = "bool"
+	ConvertNumber       = "number"
+	ConvertStringMap    = "string_map"
+	ConvertS3Versioning = "s3_versioning"
+	ConvertJSONList     = "json_list"
+	ConvertALBInternal  = "alb_internal"
+	ConvertEnabled      = "enabled_disabled"
+	ConvertECSName      = "ecs_service_name"
+	ConvertECSCluster   = "ecs_cluster_arn"
+	ConvertIndexList    = "index_list"
+	ConvertLinkList     = "link_list"
+)
 
 // Mapping is one catalog.
 // Entries is keyed by the inventory resource type.
@@ -89,14 +118,30 @@ type Entry struct {
 }
 
 // Input maps one inventory value to one module input.
+// A constant input sets Literal and leaves From empty.
 type Input struct {
 	// From names the inventory value.
 	// id, arn, region, account, and tags are resource fields.
 	// attribute:<name> is one attribute.
+	// index:<name> is the numbered list <name>_1, <name>_2, and so on.
+	// index:<name>:<suffix> is the numbered list <name>_1_<suffix>, <name>_2_<suffix>, and so on.
 	// link:<relation>:<type> is the target ID of each matching link.
+	// From is empty when Literal is set.
 	From string
 	// To is the module input name.
 	To string
+	// Type is the HCL type of the module input.
+	// Type is string, bool, number, list, or map.
+	// An empty Type means string.
+	Type string
+	// Convert names the conversion from inventory text to Type.
+	// Convert is empty when the text is copied as a string.
+	// Convert is empty when Literal is set.
+	Convert string
+	// Literal is the HCL literal for a constant input.
+	// Literal is true or false.
+	// Literal is empty when From is set.
+	Literal string
 }
 
 // Lookup returns a copy of the entry for resourceType.
@@ -225,22 +270,96 @@ func validateInputs(resourceType string, inputs []Input) error {
 	seenFrom := make(map[string]struct{}, len(inputs))
 	seenTo := make(map[string]struct{}, len(inputs))
 	for i, input := range inputs {
-		if !validFrom(input.From) {
-			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrBadInput))
+		if err := validateInput(input); err != nil {
+			return wrap(resourceType, fmt.Errorf("input %d: %w", i, err))
 		}
-		if !inputName.MatchString(input.To) {
-			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrBadInput))
-		}
-		if _, ok := seenFrom[input.From]; ok {
-			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrDuplicateInput))
+		if input.From != "" {
+			if _, ok := seenFrom[input.From]; ok {
+				return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrDuplicateInput))
+			}
+			seenFrom[input.From] = struct{}{}
 		}
 		if _, ok := seenTo[input.To]; ok {
 			return wrap(resourceType, fmt.Errorf("input %d: %w", i, ErrDuplicateInput))
 		}
-		seenFrom[input.From] = struct{}{}
 		seenTo[input.To] = struct{}{}
 	}
 	return nil
+}
+
+func validateInput(input Input) error {
+	if !inputName.MatchString(input.To) {
+		return ErrBadInput
+	}
+	if input.Literal != "" {
+		if input.From != "" || input.Convert != "" || input.Type != TypeBool {
+			return ErrBadInput
+		}
+		if input.Literal != "true" && input.Literal != "false" {
+			return ErrBadInput
+		}
+		return nil
+	}
+	if !validFrom(input.From) {
+		return ErrBadInput
+	}
+	if !validType(input.Type) {
+		return ErrBadInput
+	}
+	if !convertMatches(input) {
+		return ErrBadInput
+	}
+	return nil
+}
+
+func validType(typ string) bool {
+	switch typ {
+	case "", TypeString, TypeBool, TypeNumber, TypeList, TypeMap:
+		return true
+	default:
+		return false
+	}
+}
+
+func convertMatches(input Input) bool {
+	typ := input.Type
+	if typ == "" {
+		typ = TypeString
+	}
+	switch input.Convert {
+	case "":
+		if typ != TypeString {
+			return false
+		}
+		if input.From == "tags" || indexFrom.MatchString(input.From) {
+			return false
+		}
+		return true
+	case ConvertBool:
+		return typ == TypeBool && attributeFrom.MatchString(input.From)
+	case ConvertNumber:
+		return typ == TypeNumber && attributeFrom.MatchString(input.From)
+	case ConvertStringMap:
+		return typ == TypeMap && input.From == "tags"
+	case ConvertS3Versioning:
+		return typ == TypeMap && attributeFrom.MatchString(input.From)
+	case ConvertJSONList:
+		return typ == TypeList && attributeFrom.MatchString(input.From)
+	case ConvertALBInternal:
+		return typ == TypeBool && attributeFrom.MatchString(input.From)
+	case ConvertEnabled:
+		return typ == TypeBool && attributeFrom.MatchString(input.From)
+	case ConvertECSName:
+		return typ == TypeString && input.From == "id"
+	case ConvertECSCluster:
+		return typ == TypeString && input.From == "attribute:cluster"
+	case ConvertIndexList:
+		return typ == TypeList && indexFrom.MatchString(input.From)
+	case ConvertLinkList:
+		return typ == TypeList && linkFrom.MatchString(input.From)
+	default:
+		return false
+	}
 }
 
 func validFrom(from string) bool {
@@ -249,6 +368,9 @@ func validFrom(from string) bool {
 		return true
 	}
 	if attributeFrom.MatchString(from) {
+		return true
+	}
+	if indexFrom.MatchString(from) {
 		return true
 	}
 	return linkFrom.MatchString(from)

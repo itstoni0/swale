@@ -23,10 +23,10 @@ var publicMapping = Mapping{
 			Version: "v6.9.0",
 			Address: "aws_vpc.this[0]",
 			Inputs: []Input{
-				{From: "attribute:cidr_block", To: "cidr"},
-				{From: "attribute:instance_tenancy", To: "instance_tenancy"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:cidr_block", To: "cidr", Type: TypeString},
+				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
 			},
 		},
 		"aws_subnet": {
@@ -53,11 +53,15 @@ var publicMapping = Mapping{
 			Version: "v6.0.0",
 			Address: "aws_security_group.this[0]",
 			Inputs: []Input{
-				{From: "attribute:group_name", To: "name"},
-				{From: "attribute:description", To: "description"},
-				{From: "link:member_of:aws_vpc", To: "vpc_id"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:group_name", To: "name", Type: TypeString},
+				{From: "attribute:description", To: "description", Type: TypeString},
+				{From: "link:member_of:aws_vpc", To: "vpc_id", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
 			},
 		},
 		// aws_s3_bucket.this uses count.
@@ -68,17 +72,17 @@ var publicMapping = Mapping{
 			Version: "v5.18.0",
 			Address: "aws_s3_bucket.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "bucket"},
+				{From: "id", To: "bucket", Type: TypeString},
 				// The inventory value is the versioning status.
 				// The module input is a map.
-				{From: "attribute:versioning", To: "versioning"},
-				{From: "attribute:bucket_policy", To: "policy"},
-				{From: "attribute:block_public_acls", To: "block_public_acls"},
-				{From: "attribute:ignore_public_acls", To: "ignore_public_acls"},
-				{From: "attribute:block_public_policy", To: "block_public_policy"},
-				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:versioning", To: "versioning", Type: TypeMap, Convert: ConvertS3Versioning},
+				{From: "attribute:bucket_policy", To: "policy", Type: TypeString},
+				{From: "attribute:block_public_acls", To: "block_public_acls", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:ignore_public_acls", To: "ignore_public_acls", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:block_public_policy", To: "block_public_policy", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets", Type: TypeBool, Convert: ConvertBool},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
 			},
 		},
 		// aws_iam_role.this uses count.
@@ -89,12 +93,16 @@ var publicMapping = Mapping{
 			Version: "v6.12.0",
 			Address: "aws_iam_role.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "name"},
-				{From: "attribute:path", To: "path"},
+				{From: "id", To: "name", Type: TypeString},
+				{From: "attribute:path", To: "path", Type: TypeString},
 				// The inventory value is one policy document.
 				// The module input is a list of policy documents.
-				{From: "attribute:trust_policy", To: "override_trust_policy_documents"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:trust_policy", To: "override_trust_policy_documents", Type: TypeList, Convert: ConvertJSONList},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
 			},
 		},
 		// aws_ecs_cluster.this uses count.
@@ -105,9 +113,9 @@ var publicMapping = Mapping{
 			Version: "v7.7.0",
 			Address: "aws_ecs_cluster.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "name"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
 			},
 		},
 		// aws_ecs_service.this uses count.
@@ -119,15 +127,33 @@ var publicMapping = Mapping{
 			Version: "v7.7.0",
 			Address: "aws_ecs_service.this[0]",
 			Inputs: []Input{
-				{From: "attribute:launch_type", To: "launch_type"},
-				{From: "attribute:desired_count", To: "desired_count"},
+				// The inventory id is cluster/name.
+				// The module input is the service name.
+				{From: "id", To: "name", Type: TypeString, Convert: ConvertECSName},
+				{From: "attribute:launch_type", To: "launch_type", Type: TypeString},
+				{From: "attribute:desired_count", To: "desired_count", Type: TypeNumber, Convert: ConvertNumber},
 				// The inventory value is ENABLED or DISABLED.
 				// The module input is a bool.
-				{From: "attribute:assign_public_ip", To: "assign_public_ip"},
-				{From: "attribute:task_definition", To: "task_definition_arn"},
-				{From: "link:uses:aws_subnet", To: "subnet_ids"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: TypeBool, Convert: ConvertEnabled},
+				{From: "attribute:task_definition", To: "task_definition_arn", Type: TypeString},
+				// The attribute cluster is the cluster name.
+				// The module input is the cluster ARN.
+				{From: "attribute:cluster", To: "cluster_arn", Type: TypeString, Convert: ConvertECSCluster},
+				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
+				{From: "index:security_group", To: "security_group_ids", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// create_task_definition defaults to true.
+				// A true value creates a new task definition and ignores task_definition_arn.
+				{To: "create_task_definition", Type: TypeBool, Literal: "false"},
+				// The task execution role and the task role are created with the task definition.
+				// A false value keeps the existing roles.
+				{To: "create_task_exec_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "create_task_exec_policy", Type: TypeBool, Literal: "false"},
+				{To: "create_tasks_iam_role", Type: TypeBool, Literal: "false"},
+				// create_security_group defaults to true.
+				// The existing security group IDs come from security_group_N.
+				{To: "create_security_group", Type: TypeBool, Literal: "false"},
 			},
 		},
 		"aws_ecs_task_definition": {
@@ -142,16 +168,17 @@ var publicMapping = Mapping{
 			Version: "v10.5.1",
 			Address: "aws_lb.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "name"},
+				{From: "id", To: "name", Type: TypeString},
 				// The inventory scheme is a name.
 				// The module input internal is a bool.
-				{From: "attribute:scheme", To: "internal"},
-				{From: "attribute:ip_address_type", To: "ip_address_type"},
-				{From: "attribute:type", To: "load_balancer_type"},
-				{From: "link:member_of:aws_vpc", To: "vpc_id"},
-				{From: "link:uses:aws_subnet", To: "subnets"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:scheme", To: "internal", Type: TypeBool, Convert: ConvertALBInternal},
+				{From: "attribute:ip_address_type", To: "ip_address_type", Type: TypeString},
+				{From: "attribute:type", To: "load_balancer_type", Type: TypeString},
+				{From: "link:member_of:aws_vpc", To: "vpc_id", Type: TypeString},
+				{From: "link:uses:aws_subnet", To: "subnets", Type: TypeList, Convert: ConvertLinkList},
+				{From: "index:security_group", To: "security_groups", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
 			},
 		},
 		"aws_lb_listener": {
@@ -170,22 +197,23 @@ var publicMapping = Mapping{
 			Version: "v7.2.2",
 			Address: "aws_db_instance.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "identifier"},
-				{From: "attribute:class", To: "instance_class"},
-				{From: "attribute:engine", To: "engine"},
-				{From: "attribute:engine_version", To: "engine_version"},
-				{From: "attribute:master_username", To: "username"},
-				{From: "attribute:allocated_storage", To: "allocated_storage"},
-				{From: "attribute:backup_retention_period", To: "backup_retention_period"},
-				{From: "attribute:publicly_accessible", To: "publicly_accessible"},
-				{From: "attribute:storage_encrypted", To: "storage_encrypted"},
-				{From: "attribute:multi_az", To: "multi_az"},
-				{From: "attribute:deletion_protection", To: "deletion_protection"},
-				{From: "attribute:kms_key_id", To: "kms_key_id"},
-				{From: "attribute:availability_zone", To: "availability_zone"},
-				{From: "attribute:db_subnet_group", To: "db_subnet_group_name"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "identifier", Type: TypeString},
+				{From: "attribute:class", To: "instance_class", Type: TypeString},
+				{From: "attribute:engine", To: "engine", Type: TypeString},
+				{From: "attribute:engine_version", To: "engine_version", Type: TypeString},
+				{From: "attribute:master_username", To: "username", Type: TypeString},
+				{From: "attribute:allocated_storage", To: "allocated_storage", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:backup_retention_period", To: "backup_retention_period", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:publicly_accessible", To: "publicly_accessible", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:storage_encrypted", To: "storage_encrypted", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:multi_az", To: "multi_az", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:deletion_protection", To: "deletion_protection", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:kms_key_id", To: "kms_key_id", Type: TypeString},
+				{From: "attribute:availability_zone", To: "availability_zone", Type: TypeString},
+				{From: "attribute:db_subnet_group", To: "db_subnet_group_name", Type: TypeString},
+				{From: "index:security_group", To: "vpc_security_group_ids", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
 			},
 		},
 		// aws_db_subnet_group.this uses count.
@@ -196,11 +224,15 @@ var publicMapping = Mapping{
 			Version: "v7.2.2",
 			Address: "aws_db_subnet_group.this[0]",
 			Inputs: []Input{
-				{From: "id", To: "name"},
-				{From: "attribute:description", To: "description"},
-				{From: "link:uses:aws_subnet", To: "subnet_ids"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: TypeString},
+				{From: "attribute:description", To: "description", Type: TypeString},
+				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
 			},
 		},
 	},

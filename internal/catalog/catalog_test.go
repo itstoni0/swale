@@ -568,6 +568,217 @@ func TestValidateRejectsBadEntries(t *testing.T) {
 			},
 			want: catalog.ErrDuplicateInput,
 		},
+		{
+			name:    "literal with from",
+			mapping: typedMapping(catalog.Input{From: "id", To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "literal with convert",
+			mapping: typedMapping(catalog.Input{To: "use_name_prefix", Type: catalog.TypeBool, Convert: catalog.ConvertBool, Literal: "false"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "literal with string type",
+			mapping: typedMapping(catalog.Input{To: "use_name_prefix", Type: catalog.TypeString, Literal: "false"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "literal with empty type",
+			mapping: typedMapping(catalog.Input{To: "use_name_prefix", Literal: "false"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "literal text",
+			mapping: typedMapping(catalog.Input{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "no"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "bad type",
+			mapping: typedMapping(catalog.Input{From: "id", To: "name", Type: "object"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "unknown convert",
+			mapping: typedMapping(catalog.Input{From: "id", To: "name", Convert: "guess"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "bool convert on string",
+			mapping: typedMapping(catalog.Input{From: "attribute:flag", To: "flag", Type: catalog.TypeString, Convert: catalog.ConvertBool}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "bool convert on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "flag", Type: catalog.TypeBool, Convert: catalog.ConvertBool}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "number convert on bool",
+			mapping: typedMapping(catalog.Input{From: "attribute:count", To: "count", Type: catalog.TypeBool, Convert: catalog.ConvertNumber}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "number convert on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "string map on attribute",
+			mapping: typedMapping(catalog.Input{From: "attribute:tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "string map on list",
+			mapping: typedMapping(catalog.Input{From: "tags", To: "tags", Type: catalog.TypeList, Convert: catalog.ConvertStringMap}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "versioning on string",
+			mapping: typedMapping(catalog.Input{From: "attribute:versioning", To: "versioning", Type: catalog.TypeString, Convert: catalog.ConvertS3Versioning}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "versioning on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "versioning", Type: catalog.TypeMap, Convert: catalog.ConvertS3Versioning}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "json list on string",
+			mapping: typedMapping(catalog.Input{From: "attribute:trust_policy", To: "docs", Type: catalog.TypeString, Convert: catalog.ConvertJSONList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "json list on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "docs", Type: catalog.TypeList, Convert: catalog.ConvertJSONList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "scheme convert on string",
+			mapping: typedMapping(catalog.Input{From: "attribute:scheme", To: "internal", Type: catalog.TypeString, Convert: catalog.ConvertALBInternal}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "scheme convert on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "internal", Type: catalog.TypeBool, Convert: catalog.ConvertALBInternal}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "enabled convert on string",
+			mapping: typedMapping(catalog.Input{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeString, Convert: catalog.ConvertEnabled}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "enabled convert on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "service name on arn",
+			mapping: typedMapping(catalog.Input{From: "arn", To: "name", Convert: catalog.ConvertECSName}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "service name on bool",
+			mapping: typedMapping(catalog.Input{From: "id", To: "name", Type: catalog.TypeBool, Convert: catalog.ConvertECSName}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "cluster ARN on id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "cluster_arn", Convert: catalog.ConvertECSCluster}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "cluster ARN on bool",
+			mapping: typedMapping(catalog.Input{From: "attribute:cluster", To: "cluster_arn", Type: catalog.TypeBool, Convert: catalog.ConvertECSCluster}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "cluster ARN on other attribute",
+			mapping: typedMapping(catalog.Input{From: "attribute:name", To: "cluster_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSCluster}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "index list on attribute",
+			mapping: typedMapping(catalog.Input{From: "attribute:security_group", To: "security_groups", Type: catalog.TypeList, Convert: catalog.ConvertIndexList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "index list on string",
+			mapping: typedMapping(catalog.Input{From: "index:security_group", To: "security_groups", Type: catalog.TypeString, Convert: catalog.ConvertIndexList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "link list on attribute",
+			mapping: typedMapping(catalog.Input{From: "attribute:vpc_id", To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "link list on string",
+			mapping: typedMapping(catalog.Input{From: "link:uses:aws_subnet", To: "subnet_ids", Type: catalog.TypeString, Convert: catalog.ConvertLinkList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "empty convert on bool",
+			mapping: typedMapping(catalog.Input{From: "attribute:flag", To: "flag", Type: catalog.TypeBool}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "empty convert on tags",
+			mapping: typedMapping(catalog.Input{From: "tags", To: "tags"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "empty convert on index",
+			mapping: typedMapping(catalog.Input{From: "index:security_group", To: "security_groups"}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "empty convert on number",
+			mapping: typedMapping(catalog.Input{From: "attribute:count", To: "count", Type: catalog.TypeNumber}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "bad index from",
+			mapping: typedMapping(catalog.Input{From: "index:", To: "security_groups", Type: catalog.TypeList, Convert: catalog.ConvertIndexList}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name: "duplicate literal to",
+			mapping: catalog.Mapping{
+				Name: "user",
+				Entries: map[string]catalog.Entry{
+					network.TypeVPC: {
+						Source:  "https://example.com/vpc.git",
+						Version: "v1.2.3",
+						Address: "aws_vpc.this[0]",
+						Inputs: []catalog.Input{
+							{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
+							{From: "id", To: "use_name_prefix"},
+						},
+					},
+				},
+			},
+			want: catalog.ErrDuplicateInput,
+		},
+		{
+			name: "duplicate constant to",
+			mapping: catalog.Mapping{
+				Name: "user",
+				Entries: map[string]catalog.Entry{
+					network.TypeVPC: {
+						Source:  "https://example.com/vpc.git",
+						Version: "v1.2.3",
+						Address: "aws_vpc.this[0]",
+						Inputs: []catalog.Input{
+							{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
+							{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "true"},
+						},
+					},
+				},
+			},
+			want: catalog.ErrDuplicateInput,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -576,6 +787,57 @@ func TestValidateRejectsBadEntries(t *testing.T) {
 				t.Fatalf("error = %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+func TestValidateAcceptsTypedInputs(t *testing.T) {
+	mapping := catalog.Mapping{
+		Name: "user",
+		Entries: map[string]catalog.Entry{
+			network.TypeVPC: {
+				Source:  "https://example.com/vpc.git",
+				Version: "v1.2.3",
+				Address: "aws_vpc.this[0]",
+				Inputs: []catalog.Input{
+					{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
+					{To: "create", Type: catalog.TypeBool, Literal: "true"},
+					{From: "attribute:flag", To: "flag", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+					{From: "attribute:count", To: "count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+					{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+					{From: "attribute:versioning", To: "versioning", Type: catalog.TypeMap, Convert: catalog.ConvertS3Versioning},
+					{From: "attribute:trust_policy", To: "docs", Type: catalog.TypeList, Convert: catalog.ConvertJSONList},
+					{From: "attribute:scheme", To: "internal", Type: catalog.TypeBool, Convert: catalog.ConvertALBInternal},
+					{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled},
+					{From: "id", To: "name", Type: catalog.TypeString, Convert: catalog.ConvertECSName},
+					{From: "attribute:cluster", To: "cluster_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSCluster},
+					{From: "index:security_group", To: "security_groups", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
+					{From: "index:attached_policy:arn", To: "policy_arns", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
+					{From: "link:uses:aws_subnet", To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
+					{From: "link:member_of:aws_vpc", To: "vpc_id", Type: catalog.TypeString},
+					{From: "attribute:cidr_block", To: "cidr", Type: catalog.TypeString},
+					{From: "arn", To: "role_arn"},
+					{From: "region", To: "region", Type: catalog.TypeString},
+					{From: "account", To: "account_id"},
+				},
+			},
+		},
+	}
+	if err := catalog.Validate(mapping); err != nil {
+		t.Fatalf("validate typed inputs: %v", err)
+	}
+}
+
+func typedMapping(input catalog.Input) catalog.Mapping {
+	return catalog.Mapping{
+		Name: "user",
+		Entries: map[string]catalog.Entry{
+			network.TypeVPC: {
+				Source:  "https://example.com/vpc.git",
+				Version: "v1.2.3",
+				Address: "aws_vpc.this[0]",
+				Inputs:  []catalog.Input{input},
+			},
+		},
 	}
 }
 
@@ -710,8 +972,14 @@ func TestRepositoryHasNoModuleSource(t *testing.T) {
 		if strings.Contains(string(text), "\u2014") {
 			t.Errorf("em dash in %s", path)
 		}
+		// A generated raw unit writes a provider resource address.
+		// That file is not catalog module source.
+		// The check still rejects a resource block in every other file.
 		if strings.Contains(string(text), "res"+"ource "+string('"')) {
-			t.Errorf("terraform resource block in %s", path)
+			relSlash := filepath.ToSlash(rel)
+			if !strings.HasPrefix(relSlash, "internal/generate/testdata/") {
+				t.Errorf("terraform resource block in %s", path)
+			}
 		}
 		return nil
 	})
@@ -731,10 +999,10 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v6.9.0",
 			Address: "aws_vpc.this[0]",
 			Inputs: []catalog.Input{
-				{From: "attribute:cidr_block", To: "cidr"},
-				{From: "attribute:instance_tenancy", To: "instance_tenancy"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:cidr_block", To: "cidr", Type: catalog.TypeString},
+				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: catalog.TypeString},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 			},
 		},
 		network.TypeSubnet: {
@@ -758,11 +1026,12 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v6.0.0",
 			Address: "aws_security_group.this[0]",
 			Inputs: []catalog.Input{
-				{From: "attribute:group_name", To: "name"},
-				{From: "attribute:description", To: "description"},
-				{From: "link:" + network.RelationMemberOf + ":" + network.TypeVPC, To: "vpc_id"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "attribute:group_name", To: "name", Type: catalog.TypeString},
+				{From: "attribute:description", To: "description", Type: catalog.TypeString},
+				{From: "link:" + network.RelationMemberOf + ":" + network.TypeVPC, To: "vpc_id", Type: catalog.TypeString},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		s3.TypeBucket: {
@@ -770,15 +1039,15 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v5.18.0",
 			Address: "aws_s3_bucket.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "bucket"},
-				{From: "attribute:versioning", To: "versioning"},
-				{From: "attribute:bucket_policy", To: "policy"},
-				{From: "attribute:block_public_acls", To: "block_public_acls"},
-				{From: "attribute:ignore_public_acls", To: "ignore_public_acls"},
-				{From: "attribute:block_public_policy", To: "block_public_policy"},
-				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "bucket", Type: catalog.TypeString},
+				{From: "attribute:versioning", To: "versioning", Type: catalog.TypeMap, Convert: catalog.ConvertS3Versioning},
+				{From: "attribute:bucket_policy", To: "policy", Type: catalog.TypeString},
+				{From: "attribute:block_public_acls", To: "block_public_acls", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:ignore_public_acls", To: "ignore_public_acls", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:block_public_policy", To: "block_public_policy", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 			},
 		},
 		iam.TypeRole: {
@@ -786,10 +1055,11 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v6.12.0",
 			Address: "aws_iam_role.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "name"},
-				{From: "attribute:path", To: "path"},
-				{From: "attribute:trust_policy", To: "override_trust_policy_documents"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: catalog.TypeString},
+				{From: "attribute:path", To: "path", Type: catalog.TypeString},
+				{From: "attribute:trust_policy", To: "override_trust_policy_documents", Type: catalog.TypeList, Convert: catalog.ConvertJSONList},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		ecs.TypeCluster: {
@@ -797,9 +1067,9 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v7.7.0",
 			Address: "aws_ecs_cluster.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "name"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: catalog.TypeString},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 			},
 		},
 		ecs.TypeService: {
@@ -807,13 +1077,21 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v7.7.0",
 			Address: "aws_ecs_service.this[0]",
 			Inputs: []catalog.Input{
-				{From: "attribute:launch_type", To: "launch_type"},
-				{From: "attribute:desired_count", To: "desired_count"},
-				{From: "attribute:assign_public_ip", To: "assign_public_ip"},
-				{From: "attribute:task_definition", To: "task_definition_arn"},
-				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: catalog.TypeString, Convert: catalog.ConvertECSName},
+				{From: "attribute:launch_type", To: "launch_type", Type: catalog.TypeString},
+				{From: "attribute:desired_count", To: "desired_count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled},
+				{From: "attribute:task_definition", To: "task_definition_arn", Type: catalog.TypeString},
+				{From: "attribute:cluster", To: "cluster_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSCluster},
+				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
+				{From: "index:security_group", To: "security_group_ids", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{To: "create_task_definition", Type: catalog.TypeBool, Literal: "false"},
+				{To: "create_task_exec_iam_role", Type: catalog.TypeBool, Literal: "false"},
+				{To: "create_task_exec_policy", Type: catalog.TypeBool, Literal: "false"},
+				{To: "create_tasks_iam_role", Type: catalog.TypeBool, Literal: "false"},
+				{To: "create_security_group", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		ecs.TypeTaskDefinition: {
@@ -825,14 +1103,15 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v10.5.1",
 			Address: "aws_lb.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "name"},
-				{From: "attribute:scheme", To: "internal"},
-				{From: "attribute:ip_address_type", To: "ip_address_type"},
-				{From: "attribute:type", To: "load_balancer_type"},
-				{From: "link:" + network.RelationMemberOf + ":" + network.TypeVPC, To: "vpc_id"},
-				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnets"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: catalog.TypeString},
+				{From: "attribute:scheme", To: "internal", Type: catalog.TypeBool, Convert: catalog.ConvertALBInternal},
+				{From: "attribute:ip_address_type", To: "ip_address_type", Type: catalog.TypeString},
+				{From: "attribute:type", To: "load_balancer_type", Type: catalog.TypeString},
+				{From: "link:" + network.RelationMemberOf + ":" + network.TypeVPC, To: "vpc_id", Type: catalog.TypeString},
+				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnets", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
+				{From: "index:security_group", To: "security_groups", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 			},
 		},
 		alb.TypeListener: {
@@ -848,22 +1127,23 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v7.2.2",
 			Address: "aws_db_instance.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "identifier"},
-				{From: "attribute:class", To: "instance_class"},
-				{From: "attribute:engine", To: "engine"},
-				{From: "attribute:engine_version", To: "engine_version"},
-				{From: "attribute:master_username", To: "username"},
-				{From: "attribute:allocated_storage", To: "allocated_storage"},
-				{From: "attribute:backup_retention_period", To: "backup_retention_period"},
-				{From: "attribute:publicly_accessible", To: "publicly_accessible"},
-				{From: "attribute:storage_encrypted", To: "storage_encrypted"},
-				{From: "attribute:multi_az", To: "multi_az"},
-				{From: "attribute:deletion_protection", To: "deletion_protection"},
-				{From: "attribute:kms_key_id", To: "kms_key_id"},
-				{From: "attribute:availability_zone", To: "availability_zone"},
-				{From: "attribute:db_subnet_group", To: "db_subnet_group_name"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "identifier", Type: catalog.TypeString},
+				{From: "attribute:class", To: "instance_class", Type: catalog.TypeString},
+				{From: "attribute:engine", To: "engine", Type: catalog.TypeString},
+				{From: "attribute:engine_version", To: "engine_version", Type: catalog.TypeString},
+				{From: "attribute:master_username", To: "username", Type: catalog.TypeString},
+				{From: "attribute:allocated_storage", To: "allocated_storage", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+				{From: "attribute:backup_retention_period", To: "backup_retention_period", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+				{From: "attribute:publicly_accessible", To: "publicly_accessible", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:storage_encrypted", To: "storage_encrypted", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:multi_az", To: "multi_az", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:deletion_protection", To: "deletion_protection", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:kms_key_id", To: "kms_key_id", Type: catalog.TypeString},
+				{From: "attribute:availability_zone", To: "availability_zone", Type: catalog.TypeString},
+				{From: "attribute:db_subnet_group", To: "db_subnet_group_name", Type: catalog.TypeString},
+				{From: "index:security_group", To: "vpc_security_group_ids", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 			},
 		},
 		rds.TypeDBSubnetGroup: {
@@ -871,11 +1151,12 @@ func publicEntries() map[string]catalog.Entry {
 			Version: "v7.2.2",
 			Address: "aws_db_subnet_group.this[0]",
 			Inputs: []catalog.Input{
-				{From: "id", To: "name"},
-				{From: "attribute:description", To: "description"},
-				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids"},
-				{From: "region", To: "region"},
-				{From: "tags", To: "tags"},
+				{From: "id", To: "name", Type: catalog.TypeString},
+				{From: "attribute:description", To: "description", Type: catalog.TypeString},
+				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
+				{From: "region", To: "region", Type: catalog.TypeString},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 	}

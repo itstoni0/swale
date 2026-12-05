@@ -115,6 +115,48 @@ jobs:
           echo "The measured value is ${total}."
           echo "The threshold is ${threshold}."
 
+  # Check the generated Terragrunt files with a pinned Terragrunt release.
+  # This job is separate from the test job.
+  # The test job does not install Terragrunt.
+  hcl:
+    runs-on: ubuntu-latest
+    env:
+      TERRAGRUNT_VERSION: "1.2.4"
+      # This value is the SHA-256 checksum of the linux amd64 binary.
+      TERRAGRUNT_SHA256: "333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install Terragrunt
+        shell: bash
+        run: |
+          url="https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64"
+          bin="$RUNNER_TEMP/terragrunt"
+          if ! curl -fsSL -o "$bin" "$url"; then
+            echo "The download of Terragrunt ${TERRAGRUNT_VERSION} failed from $url." >&2
+            exit 1
+          fi
+          if ! printf '%s  %s\n' "$TERRAGRUNT_SHA256" "$bin" | sha256sum -c -; then
+            echo "The SHA-256 checksum of Terragrunt ${TERRAGRUNT_VERSION} does not match." >&2
+            exit 1
+          fi
+          chmod 755 "$bin"
+          sudo mv "$bin" /usr/local/bin/terragrunt
+
+      - name: Check the Terragrunt version
+        shell: bash
+        run: |
+          output="$(terragrunt --version 2>&1)"
+          printf '%s\n' "$output"
+          if ! grep -qE -- "(^|[^0-9.])${TERRAGRUNT_VERSION//./\\.}([^0-9.]|\$)" <<<"$output"; then
+            echo "The installed Terragrunt is not version ${TERRAGRUNT_VERSION}." >&2
+            exit 1
+          fi
+
+      - name: Check Terragrunt HCL format
+        run: terragrunt hcl fmt --check
+
   # Run the smoke check against a local AWS Emulator.
   # This job uses dummy credentials only. It reads no secret.
   emulator:
