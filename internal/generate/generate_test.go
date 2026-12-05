@@ -112,7 +112,9 @@ func TestGoldenNetworkIsAStack(t *testing.T) {
 func TestRefusesToOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	inv := inventory.Inventory{Resources: []inventory.Resource{bucketResource(), roleResource()}}
-	kept := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	// iam_role-app sorts before s3_bucket-logs.
+	// The existing file is the first file Write opens.
+	kept := filepath.Join(dir, "iam_role-app", "terragrunt.hcl")
 	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -133,9 +135,9 @@ func TestRefusesToOverwrite(t *testing.T) {
 	if string(text) != "keep\n" {
 		t.Fatalf("existing file = %q", text)
 	}
-	rolePath := filepath.Join(dir, "iam_role-app", "terragrunt.hcl")
-	if _, statErr := os.Stat(rolePath); !os.IsNotExist(statErr) {
-		t.Fatalf("role file stat = %v", statErr)
+	bucketPath := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	if _, statErr := os.Stat(bucketPath); !os.IsNotExist(statErr) {
+		t.Fatalf("bucket file stat = %v", statErr)
 	}
 }
 
@@ -739,7 +741,16 @@ func TestEveryPublicEntry(t *testing.T) {
 		if resourceType == ecs.TypeService {
 			id = "cluster/item"
 		}
-		resources = append(resources, resource(resourceType, id, inventory.StatusUnmanaged, nil, nil))
+		res := resource(resourceType, id, inventory.StatusUnmanaged, nil, nil)
+		switch resourceType {
+		case alb.TypeLoadBalancer:
+			res.ARN = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/item/aabbccddeeff0011"
+		case alb.TypeTargetGroup:
+			res.ARN = "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/item/aabbccddeeff0011"
+		case ecs.TypeTaskDefinition:
+			res.ARN = "arn:aws:ecs:us-east-1:111122223333:task-definition/item:1"
+		}
+		resources = append(resources, res)
 		dir := t.TempDir()
 		report, err := generate.Write(dir, inventory.Inventory{Resources: resources[len(resources)-1:]}, mapping)
 		if err != nil {
@@ -806,6 +817,267 @@ func TestDuplicateSkippedResourcesSortByReason(t *testing.T) {
 	if len(report.Skipped) != 2 || report.Skipped[0].Reason == report.Skipped[1].Reason {
 		t.Fatalf("skipped = %#v", report.Skipped)
 	}
+}
+
+func TestImportIDUsesARN(t *testing.T) {
+	tests := []struct {
+		typ string
+		id  string
+		arn string
+		rel string
+	}{
+		{
+			typ: alb.TypeLoadBalancer,
+			id:  "web",
+			arn: "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web/50dc6c495c0c9188",
+			rel: "lb-web/terragrunt.hcl",
+		},
+		{
+			typ: alb.TypeTargetGroup,
+			id:  "web",
+			arn: "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/50dc6c495c0c9188",
+			rel: "lb_target_group-web/terragrunt.hcl",
+		},
+		{
+			typ: ecs.TypeTaskDefinition,
+			id:  "web:2",
+			arn: "arn:aws:ecs:us-east-1:111122223333:task-definition/web:2",
+			rel: "ecs_task_definition-web-2/terragrunt.hcl",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.typ, func(t *testing.T) {
+			res := resource(test.typ, test.id, inventory.StatusUnmanaged, nil, nil)
+			res.ARN = test.arn
+			dir := t.TempDir()
+			if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
+				t.Fatal(err)
+			}
+			text := readOut(t, dir, test.rel)
+			if !strings.Contains(text, `id = "`+test.arn+`"`) {
+				t.Fatalf("import id is not the ARN\n%s", text)
+			}
+			if strings.Contains(text, `id = "`+test.id+`"`) {
+				t.Fatalf("import id is the resource id\n%s", text)
+			}
+		})
+	}
+}
+
+func TestImportIDRefusesEmptyARN(t *testing.T) {
+	types := []struct {
+		typ string
+		id  string
+	}{
+		{typ: alb.TypeLoadBalancer, id: "web"},
+		{typ: alb.TypeTargetGroup, id: "web"},
+		{typ: ecs.TypeTaskDefinition, id: "web:2"},
+	}
+	for _, test := range types {
+		t.Run(test.typ, func(t *testing.T) {
+			res := resource(test.typ, test.id, inventory.StatusUnmanaged, nil, nil)
+			res.ARN = "  "
+			dir := filepath.Join(t.TempDir(), "out")
+			_, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public())
+			if !errors.Is(err, generate.ErrNoARN) {
+				t.Fatalf("error = %v", err)
+			}
+			if !strings.Contains(err.Error(), test.typ) || !strings.Contains(err.Error(), test.id) {
+				t.Fatalf("error = %v", err)
+			}
+			if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+				t.Fatal("an empty ARN created a directory")
+			}
+		})
+	}
+}
+
+func TestListenerImportIDStaysTheResourceID(t *testing.T) {
+	listenerARN := "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web/50dc6c495c0c9188/aabbccddeeff0011"
+	res := resource(alb.TypeListener, listenerARN, inventory.StatusUnmanaged, nil, nil)
+	res.ARN = "arn:aws:elasticloadbalancing:us-east-1:111122223333:listener/app/web/50dc6c495c0c9188/ffffeeeeddddcccc"
+	dir := t.TempDir()
+	report, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Files) != 1 {
+		t.Fatalf("files = %#v", report.Files)
+	}
+	text := readOut(t, dir, report.Files[0])
+	if !strings.Contains(text, `id = "`+listenerARN+`"`) {
+		t.Fatalf("listener import:\n%s", text)
+	}
+	if strings.Contains(text, res.ARN) {
+		t.Fatalf("listener used the ARN field\n%s", text)
+	}
+}
+
+func TestECSServiceKeepsTheExistingTaskDefinition(t *testing.T) {
+	res := ecsService("web/api", "ENABLED", "2")
+	res.Account = "111122223333"
+	res.Region = "us-east-1"
+	res.Attributes["cluster"] = "web"
+	dir := t.TempDir()
+	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
+		t.Fatal(err)
+	}
+	text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+	for _, name := range []string{
+		"create_task_definition",
+		"create_task_exec_iam_role",
+		"create_task_exec_policy",
+		"create_tasks_iam_role",
+		"create_security_group",
+	} {
+		if !hasAssign(text, name, "false") {
+			t.Fatalf("missing %s = false\n%s", name, text)
+		}
+	}
+	if !hasAssign(text, "cluster_arn", `"arn:aws:ecs:us-east-1:111122223333:cluster/web"`) {
+		t.Fatalf("cluster ARN:\n%s", text)
+	}
+	if !strings.Contains(text, `["sg-01", "sg-1", "sg-2"]`) {
+		t.Fatalf("security groups:\n%s", text)
+	}
+}
+
+func TestECSClusterARN(t *testing.T) {
+	const (
+		region  = "us-east-1"
+		account = "111122223333"
+		built   = "arn:aws:ecs:us-east-1:111122223333:cluster/web"
+	)
+	base := func() inventory.Resource {
+		res := ecsService("web/api", "DISABLED", "1")
+		res.Region = region
+		res.Account = account
+		delete(res.Attributes, "cluster")
+		res.Links = nil
+		return res
+	}
+	t.Run("attribute", func(t *testing.T) {
+		res := base()
+		res.Attributes["cluster"] = "  web  "
+		assertCluster(t, res, built)
+	})
+	t.Run("link name", func(t *testing.T) {
+		res := base()
+		res.Links = []inventory.Link{
+			{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: ""},
+			{Relation: "runs_on", TargetType: network.TypeSubnet, TargetID: "subnet-a"},
+			{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "web"},
+			{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "web"},
+		}
+		assertCluster(t, res, built)
+	})
+	t.Run("link ARN", func(t *testing.T) {
+		res := base()
+		res.Region = ""
+		res.Account = ""
+		res.Links = []inventory.Link{{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: built}}
+		assertCluster(t, res, built)
+	})
+	t.Run("attribute matches link", func(t *testing.T) {
+		res := base()
+		res.Attributes["cluster"] = "web"
+		res.Links = []inventory.Link{{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: built}}
+		assertCluster(t, res, built)
+	})
+	t.Run("attribute ARN", func(t *testing.T) {
+		res := base()
+		res.Region = ""
+		res.Account = ""
+		res.Attributes["cluster"] = built
+		assertCluster(t, res, built)
+	})
+	failures := []struct {
+		name   string
+		mutate func(*inventory.Resource)
+		reason string
+	}{
+		{name: "mismatch", mutate: func(res *inventory.Resource) {
+			res.Attributes["cluster"] = "web"
+			res.Links = []inventory.Link{{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "other"}}
+		}, reason: "does not match"},
+		{name: "two links", mutate: func(res *inventory.Resource) {
+			res.Links = []inventory.Link{
+				{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "web"},
+				{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "other"},
+			}
+		}, reason: "more than one target"},
+		{name: "bad ARN", mutate: func(res *inventory.Resource) {
+			res.Attributes["cluster"] = "arn:aws:s3:::logs"
+		}, reason: "cluster ARN is not valid"},
+		{name: "bad link", mutate: func(res *inventory.Resource) {
+			res.Links = []inventory.Link{{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: "arn:aws:s3:::logs"}}
+		}, reason: "cluster ARN is not valid"},
+		{name: "slash", mutate: func(res *inventory.Resource) {
+			res.Attributes["cluster"] = "web/api"
+		}, reason: "cluster name is not valid"},
+		{name: "no account", mutate: func(res *inventory.Resource) {
+			res.Account = ""
+			res.Attributes["cluster"] = "web"
+		}, reason: "needs a region and an account"},
+		{name: "bad region", mutate: func(res *inventory.Resource) {
+			res.Region = "us:east"
+			res.Attributes["cluster"] = "web"
+		}, reason: "needs a region and an account"},
+		{name: "bad account", mutate: func(res *inventory.Resource) {
+			res.Account = "1111/2222"
+			res.Attributes["cluster"] = "web"
+		}, reason: "needs a region and an account"},
+		{name: "blank", mutate: func(res *inventory.Resource) {
+			res.Attributes["cluster"] = "   "
+		}, reason: "cluster name is empty"},
+		{name: "redacted", mutate: func(res *inventory.Resource) {
+			res.Attributes["cluster"] = inventory.Redacted
+		}, reason: "the value is redacted"},
+	}
+	for _, test := range failures {
+		t.Run(test.name, func(t *testing.T) {
+			res := base()
+			test.mutate(&res)
+			dir := filepath.Join(t.TempDir(), "out")
+			_, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public())
+			if !errors.Is(err, generate.ErrConvert) || !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("error = %v", err)
+			}
+			if _, statErr := os.Stat(dir); !os.IsNotExist(statErr) {
+				t.Fatal("a bad cluster created a directory")
+			}
+			if strings.Contains(err.Error(), inventory.Redacted) {
+				t.Fatalf("error contains the redacted marker: %v", err)
+			}
+		})
+	}
+	t.Run("omitted", func(t *testing.T) {
+		res := base()
+		dir := t.TempDir()
+		if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
+			t.Fatal(err)
+		}
+		text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+		if strings.Contains(text, "cluster_arn") {
+			t.Fatalf("cluster ARN was written\n%s", text)
+		}
+	})
+}
+
+func assertCluster(t *testing.T, res inventory.Resource, arn string) {
+	t.Helper()
+	dir := t.TempDir()
+	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
+		t.Fatal(err)
+	}
+	text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+	if !hasAssign(text, "cluster_arn", `"`+arn+`"`) {
+		t.Fatalf("cluster ARN:\n%s", text)
+	}
+}
+
+func hasAssign(text, name, value string) bool {
+	return strings.Contains(strings.Join(strings.Fields(text), " "), name+" = "+value)
 }
 
 func TestEmptyInventory(t *testing.T) {
@@ -1003,6 +1275,7 @@ func albResource(id, scheme string) inventory.Resource {
 	return inventory.Resource{
 		Type:    alb.TypeLoadBalancer,
 		ID:      id,
+		ARN:     "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/" + id + "/50dc6c495c0c9188",
 		Region:  "us-east-1",
 		Managed: inventory.StatusUnmanaged,
 		Attributes: map[string]string{

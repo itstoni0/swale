@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	"github.com/itstoni0/swale/internal/catalog"
+	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/discover/ecs"
 	"github.com/itstoni0/swale/internal/inventory"
 )
 
@@ -27,6 +29,7 @@ var (
 	ErrExists       = errors.New("output file exists")
 	ErrConvert      = errors.New("value does not convert")
 	ErrResource     = errors.New("resource is not valid")
+	ErrNoARN        = errors.New("resource ARN is empty")
 )
 
 // Report is the result of one generation.
@@ -142,11 +145,15 @@ func plan(selected []inventory.Resource, mapping catalog.Mapping) ([]planned, Re
 				return nil, Report{}, err
 			}
 			report.Unmapped = append(report.Unmapped, numberedItems(res, consumed)...)
+			importValue, err := importID(res)
+			if err != nil {
+				return nil, Report{}, err
+			}
 			unit := names[resKey{res.Type, res.ID}]
 			unitNames = append(unitNames, unit)
 			rel := unitRel(stack, unit)
 			report.Units = append(report.Units, rel)
-			files = append(files, planned{rel: rel, body: unitFile(entry, res.ID, attrs)})
+			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs)})
 		}
 		if stack != "" {
 			slices.Sort(unitNames)
@@ -193,26 +200,75 @@ func unitRel(stack, unit string) string {
 	return stack + "/" + unit + "/terragrunt.hcl"
 }
 
+// exclusiveFile is one new file opened with O_EXCL.
+type exclusiveFile interface {
+	WriteString(string) (int, error)
+	Sync() error
+	Close() error
+}
+
+// openExclusive creates a new file.
+// It fails when the file already exists.
+var openExclusive = func(path string) (exclusiveFile, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+}
+
+// importID returns the Terraform import id.
+// aws_lb, aws_lb_target_group, and aws_ecs_task_definition import by ARN.
+// aws_lb_listener stores that ARN in the resource ID.
+func importID(res inventory.Resource) (string, error) {
+	switch res.Type {
+	case alb.TypeLoadBalancer, alb.TypeTargetGroup, ecs.TypeTaskDefinition:
+		arn := strings.TrimSpace(res.ARN)
+		if arn == "" {
+			return "", fmt.Errorf("generate units: %s %s: %w", res.Type, res.ID, ErrNoARN)
+		}
+		return arn, nil
+	default:
+		return res.ID, nil
+	}
+}
+
 func writeFiles(dir string, files []planned) error {
 	if len(files) == 0 {
 		return nil
 	}
 	for _, file := range files {
 		path := filepath.Join(dir, filepath.FromSlash(file.rel))
-		if _, err := os.Lstat(path); err == nil {
-			return fmt.Errorf("generate units: %w: %s", ErrExists, path)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("generate units: %w", err)
+		if err := writeOne(path, file.body); err != nil {
+			return err
 		}
 	}
-	for _, file := range files {
-		path := filepath.Join(dir, filepath.FromSlash(file.rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return fmt.Errorf("generate units: %w", err)
+	return nil
+}
+
+func writeOne(path, body string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("generate units: %w", err)
+	}
+	f, err := openExclusive(path)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("generate units: %w: %s", ErrExists, path)
 		}
-		if err := os.WriteFile(path, []byte(file.body), 0o644); err != nil {
-			return fmt.Errorf("generate units: %w", err)
+		return fmt.Errorf("generate units: %w", err)
+	}
+	if _, err := f.WriteString(body); err != nil {
+		cerr := f.Close()
+		if cerr != nil {
+			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
 		}
+		return fmt.Errorf("generate units: %w", err)
+	}
+	if err := f.Sync(); err != nil {
+		cerr := f.Close()
+		if cerr != nil {
+			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
+		}
+		return fmt.Errorf("generate units: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("generate units: %w", err)
 	}
 	return nil
 }

@@ -136,10 +136,24 @@ var publicMapping = Mapping{
 				// The module input is a bool.
 				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: TypeBool, Convert: ConvertEnabled},
 				{From: "attribute:task_definition", To: "task_definition_arn", Type: TypeString},
+				// The attribute cluster is the cluster name.
+				// The module input is the cluster ARN.
+				{From: "attribute:cluster", To: "cluster_arn", Type: TypeString, Convert: ConvertECSCluster},
 				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
 				{From: "index:security_group", To: "security_group_ids", Type: TypeList, Convert: ConvertIndexList},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// create_task_definition defaults to true.
+				// A true value creates a new task definition and ignores task_definition_arn.
+				{To: "create_task_definition", Type: TypeBool, Literal: "false"},
+				// The task execution role and the task role are created with the task definition.
+				// A false value keeps the existing roles.
+				{To: "create_task_exec_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "create_task_exec_policy", Type: TypeBool, Literal: "false"},
+				{To: "create_tasks_iam_role", Type: TypeBool, Literal: "false"},
+				// create_security_group defaults to true.
+				// The existing security group IDs come from security_group_N.
+				{To: "create_security_group", Type: TypeBool, Literal: "false"},
 			},
 		},
 		"aws_ecs_task_definition": {

@@ -85,6 +85,7 @@ const (
 	ConvertALBInternal  = "alb_internal"
 	ConvertEnabled      = "enabled_disabled"
 	ConvertECSName      = "ecs_service_name"
+	ConvertECSCluster   = "ecs_cluster_arn"
 	ConvertIndexList    = "index_list"
 	ConvertLinkList     = "link_list"
 )
@@ -350,6 +351,8 @@ func convertMatches(input Input) bool {
 		return typ == TypeBool && attributeFrom.MatchString(input.From)
 	case ConvertECSName:
 		return typ == TypeString && input.From == "id"
+	case ConvertECSCluster:
+		return typ == TypeString && input.From == "attribute:cluster"
 	case ConvertIndexList:
 		return typ == TypeList && indexFrom.MatchString(input.From)
 	case ConvertLinkList:

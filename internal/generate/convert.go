@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/itstoni0/swale/internal/catalog"
+	"github.com/itstoni0/swale/internal/discover/ecs"
 	"github.com/itstoni0/swale/internal/inventory"
 )
 
@@ -81,6 +82,8 @@ func convertInput(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		return convertVersioning(res, input)
 	case catalog.ConvertECSName:
 		return convertECSName(res, input)
+	case catalog.ConvertECSCluster:
+		return convertClusterARN(res, input)
 	default:
 		return convertScalar(res, input)
 	}
@@ -271,6 +274,98 @@ func convertECSName(res inventory.Resource, input catalog.Input) (attrValue, boo
 		return attrValue{}, false, nil, convertErr(res, input.To, "the id has no name suffix")
 	}
 	return attrValue{name: input.To, value: lineValue{text: quoteHCL(name)}}, true, nil, nil
+}
+
+var ecsClusterARN = regexp.MustCompile(`^arn:aws:ecs:[^:/]+:[^:/]+:cluster/[^:/]+$`)
+
+func convertClusterARN(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
+	attr, hasAttr := clusterAttribute(res)
+	links := clusterLinkIDs(res)
+	if len(links) > 1 {
+		return attrValue{}, false, nil, convertErr(res, input.To, "the link has more than one target")
+	}
+	if !hasAttr && len(links) == 0 {
+		return attrValue{}, false, nil, nil
+	}
+	var fromAttr string
+	var fromLink string
+	if hasAttr {
+		built, err := formatClusterARN(res, input.To, attr)
+		if err != nil {
+			return attrValue{}, false, nil, err
+		}
+		fromAttr = built
+	}
+	if len(links) == 1 {
+		built, err := formatClusterARN(res, input.To, links[0])
+		if err != nil {
+			return attrValue{}, false, nil, err
+		}
+		fromLink = built
+	}
+	if fromAttr != "" && fromLink != "" && fromAttr != fromLink {
+		return attrValue{}, false, nil, convertErr(res, input.To, "the cluster link does not match the cluster attribute")
+	}
+	value := fromLink
+	if value == "" {
+		value = fromAttr
+	}
+	var keys []string
+	if hasAttr {
+		keys = []string{"cluster"}
+	}
+	return attrValue{name: input.To, value: lineValue{text: quoteHCL(value)}}, true, keys, nil
+}
+
+func clusterAttribute(res inventory.Resource) (string, bool) {
+	value, ok := res.Attributes["cluster"]
+	if !ok || value == "" {
+		return "", false
+	}
+	return value, true
+}
+
+func clusterLinkIDs(res inventory.Resource) []string {
+	seen := map[string]struct{}{}
+	var ids []string
+	for _, link := range res.Links {
+		if link.TargetType != ecs.TypeCluster || link.TargetID == "" {
+			continue
+		}
+		if _, ok := seen[link.TargetID]; ok {
+			continue
+		}
+		seen[link.TargetID] = struct{}{}
+		ids = append(ids, link.TargetID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func formatClusterARN(res inventory.Resource, inputName, value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || value == inventory.Redacted {
+		reason := "the cluster name is empty"
+		if value == inventory.Redacted {
+			reason = "the value is redacted"
+		}
+		return "", convertErr(res, inputName, reason)
+	}
+	if strings.HasPrefix(value, "arn:") {
+		if !ecsClusterARN.MatchString(value) {
+			return "", convertErr(res, inputName, "the cluster ARN is not valid")
+		}
+		return value, nil
+	}
+	if strings.ContainsAny(value, ":/") {
+		return "", convertErr(res, inputName, "the cluster name is not valid")
+	}
+	region := strings.TrimSpace(res.Region)
+	account := strings.TrimSpace(res.Account)
+	if region == "" || account == "" || strings.ContainsAny(region, ":/") || strings.ContainsAny(account, ":/") {
+		return "", convertErr(res, inputName, "the cluster ARN needs a region and an account")
+	}
+	return "arn:aws:ecs:" + region + ":" + account + ":cluster/" + value, nil
 }
 
 func serviceName(id string) (string, bool) {
