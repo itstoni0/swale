@@ -129,6 +129,18 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 				return true
 			}
 		}
+	case "SWL-NET-006":
+		return r.Type == "aws_security_group" && openIngress(a, databasePorts)
+	case "SWL-NET-007":
+		return r.Type == "aws_security_group" && openIngress(a, adminPorts)
+	case "SWL-NET-008":
+		return r.Type == "aws_security_group" && defaultGroupOpen(a)
+	case "SWL-NET-009":
+		return r.Type == "aws_subnet" && databaseSubnetPublic(r, all)
+	case "SWL-NET-010":
+		return r.Type == "aws_vpc" && (a["enable_dns_hostnames"] != "true" || a["enable_dns_support"] != "true")
+	case "SWL-NET-011":
+		return r.Type == "aws_vpc" && !activeFlowLog(a)
 	case "SWL-S3-001":
 		return r.Type == "aws_s3_bucket" && blockFails(a)
 	case "SWL-S3-006":

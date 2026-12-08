@@ -441,8 +441,8 @@ func securityGroupResource(item ec2types.SecurityGroup, account, region string) 
 	attrs = addString(attrs, "description", aws.ToString(item.Description))
 	attrs = addString(attrs, "group_name", aws.ToString(item.GroupName))
 	attrs = addString(attrs, "owner_id", aws.ToString(item.OwnerId))
-	attrs = addRules(attrs, "ingress", "source", item.IpPermissions)
-	attrs = addRules(attrs, "egress", "destination", item.IpPermissionsEgress)
+	attrs = addRules(attrs, "ingress_rule_count", "ingress", "source", item.IpPermissions)
+	attrs = addRules(attrs, "egress_rule_count", "egress", "destination", item.IpPermissionsEgress)
 	res.Attributes = attrs
 	res.Links = appendLink(nil, RelationMemberOf, TypeVPC, aws.ToString(item.VpcId))
 	return res, true
@@ -459,10 +459,10 @@ type rule struct {
 }
 
 // addRules stores one numbered entry for each peer of each permission.
-// The keys are <prefix>_rule_count and <prefix>_N_protocol, _from_port, _to_port, and _<peerKey>.
+// The keys are countKey and <prefix>_N_protocol, _from_port, _to_port, and _<peerKey>.
 // The entries sort by protocol, from port, to port, then peer.
 // A port sorts as a number, and a missing port sorts first.
-func addRules(attrs map[string]string, prefix, peerKey string, permissions []ec2types.IpPermission) map[string]string {
+func addRules(attrs map[string]string, countKey, prefix, peerKey string, permissions []ec2types.IpPermission) map[string]string {
 	var rules []rule
 	for _, perm := range permissions {
 		var peers []string
@@ -493,7 +493,7 @@ func addRules(attrs map[string]string, prefix, peerKey string, permissions []ec2
 			cmp.Compare(a.peer, b.peer),
 		)
 	})
-	attrs = addString(attrs, prefix+"_rule_count", strconv.Itoa(len(rules)))
+	attrs = addString(attrs, countKey, strconv.Itoa(len(rules)))
 	for n, r := range rules {
 		key := prefix + "_" + strconv.Itoa(n+1) + "_"
 		attrs = addString(attrs, key+"protocol", r.protocol)

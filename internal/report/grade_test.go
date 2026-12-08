@@ -18,6 +18,10 @@ func TestRules(t *testing.T) {
 	nat := func(id string) inventory.Resource {
 		return inventory.Resource{Type: "aws_nat_gateway", Links: []inventory.Link{use(id), a.Links[0]}}
 	}
+	dbGroup := inventory.Resource{Type: "aws_db_subnet_group", ID: "db", Links: []inventory.Link{use("v")}}
+	table := func(at attrs, links ...inventory.Link) inventory.Resource {
+		return inventory.Resource{Type: "aws_route_table", Attributes: at, Links: links}
+	}
 	allow := `{"Statement":{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}}`
 	trust := `{"Statement":{"Effect":"Allow","Principal":{"Service":"ecs.amazonaws.com"},"Action":"sts:AssumeRole"}}`
 	deny := `{"Statement":{"Effect":"Deny","Principal":{"AWS":"*"},"Action":["s3:*"],"Condition":{"Bool":{"aws:SecureTransport":"false"}}}}`
@@ -33,6 +37,12 @@ func TestRules(t *testing.T) {
 		{"SWL-NET-003", "aws_subnet", attrs{"map_public_ip_on_launch": "false"}, nil, nil, nil, nil},
 		{"SWL-NET-004", "aws_vpc", nil, nil, nil, []inventory.Resource{a, b, nat("a"), nat("b")}, []inventory.Resource{a, nat("a")}},
 		{"SWL-NET-005", "aws_lb", nil, attrs{"security_group_1": "sg"}, nil, nil, []inventory.Resource{{Type: "aws_security_group", ID: "sg", Attributes: attrs{"group_name": "default"}}}},
+		{"SWL-NET-006", "aws_security_group", attrs{"ingress_rule_count": "1", "ingress_1_protocol": "tcp", "ingress_1_from_port": "5432", "ingress_1_to_port": "5432", "ingress_1_source": "10.0.0.0/8"}, attrs{"ingress_rule_count": "1", "ingress_1_protocol": "tcp", "ingress_1_from_port": "5432", "ingress_1_to_port": "5432", "ingress_1_source": "0.0.0.0/0"}, nil, nil, nil},
+		{"SWL-NET-007", "aws_security_group", attrs{"ingress_rule_count": "1", "ingress_1_protocol": "tcp", "ingress_1_from_port": "443", "ingress_1_to_port": "443", "ingress_1_source": "0.0.0.0/0"}, attrs{"ingress_rule_count": "1", "ingress_1_protocol": "tcp", "ingress_1_from_port": "22", "ingress_1_to_port": "22", "ingress_1_source": "::/0"}, nil, nil, nil},
+		{"SWL-NET-008", "aws_security_group", attrs{"group_name": "default", "ingress_rule_count": "0", "egress_rule_count": "0"}, attrs{"group_name": "default", "ingress_rule_count": "0", "egress_rule_count": "1"}, nil, nil, nil},
+		{"SWL-NET-009", "aws_subnet", nil, nil, nil, []inventory.Resource{dbGroup, table(attrs{"route_count": "1", "route_1_target": "local"}, use("v"))}, []inventory.Resource{dbGroup, table(attrs{"route_count": "1", "route_1_target": "igw-1"}, use("v"))}},
+		{"SWL-NET-010", "aws_vpc", attrs{"enable_dns_hostnames": "true", "enable_dns_support": "true"}, attrs{"enable_dns_hostnames": "false", "enable_dns_support": "true"}, nil, nil, nil},
+		{"SWL-NET-011", "aws_vpc", attrs{"flow_log_count": "1", "flow_log_1_status": "ACTIVE"}, attrs{"flow_log_count": "0"}, nil, nil, nil},
 		{"SWL-S3-001", "aws_s3_bucket", attrs{"public_access_block": "true", "block_public_acls": "true", "ignore_public_acls": "true", "block_public_policy": "true", "restrict_public_buckets": "true"}, nil, nil, nil, nil},
 		{"SWL-S3-002", "aws_s3_bucket", attrs{"encryption_rule_count": "1", "encryption_1_algorithm": "AES256"}, nil, nil, nil, nil},
 		{"SWL-S3-003", "aws_s3_bucket", attrs{"versioning": "Enabled"}, nil, nil, nil, nil},
