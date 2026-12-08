@@ -17,6 +17,7 @@ import (
 
 // TestEmulatorDiscoversNetwork creates a small network with the AWS CLI.
 // The test then reads that network.
+// The network has a DNS setting, a flow log, a route, and a security group rule.
 // The account is the emulator account 000000000000.
 func TestEmulatorDiscoversNetwork(t *testing.T) {
 	endpoint := os.Getenv("AWS_ENDPOINT_URL")
@@ -49,6 +50,12 @@ func TestEmulatorDiscoversNetwork(t *testing.T) {
 	allocationID := awsText(t, ctx, "ec2", "allocate-address", "--domain", "vpc", "--query", "AllocationId", "--output", "text")
 	natID := awsText(t, ctx, "ec2", "create-nat-gateway", "--subnet-id", subnetID, "--allocation-id", allocationID, "--query", "NatGateway.NatGatewayId", "--output", "text")
 	groupID := awsText(t, ctx, "ec2", "create-security-group", "--vpc-id", vpcID, "--group-name", sgName, "--description", "swale network discovery", "--query", "GroupId", "--output", "text")
+	awsOK(t, ctx, "ec2", "modify-vpc-attribute", "--vpc-id", vpcID, "--enable-dns-hostnames", `{"Value":true}`)
+	awsOK(t, ctx, "ec2", "create-route", "--route-table-id", routeTableID, "--destination-cidr-block", "0.0.0.0/0", "--gateway-id", gatewayID)
+	awsOK(t, ctx, "ec2", "authorize-security-group-ingress", "--group-id", groupID, "--protocol", "tcp", "--port", "22", "--cidr", "0.0.0.0/0")
+	bucket := fmt.Sprintf("swale-flow-logs-%d", time.Now().UnixNano())
+	awsOK(t, ctx, "s3api", "create-bucket", "--bucket", bucket)
+	flowLogID := awsText(t, ctx, "ec2", "create-flow-logs", "--resource-type", "VPC", "--resource-ids", vpcID, "--traffic-type", "REJECT", "--log-destination-type", "s3", "--log-destination", "arn:aws:s3:::"+bucket, "--query", "FlowLogIds[0]", "--output", "text")
 
 	sess, err := awsread.Open(ctx, awsread.Settings{})
 	if err != nil {
@@ -75,6 +82,13 @@ func TestEmulatorDiscoversNetwork(t *testing.T) {
 	if vpc.Tags["Name"] != "swale-vpc" {
 		t.Fatalf("VPC Name tag %q, want %q", vpc.Tags["Name"], "swale-vpc")
 	}
+	wantAttributes(t, vpc, map[string]string{
+		"enable_dns_hostnames":    "true",
+		"enable_dns_support":      "true",
+		"flow_log_count":          "1",
+		"flow_log_1_id":           flowLogID,
+		"flow_log_1_traffic_type": "REJECT",
+	})
 
 	subnet := mustResource(t, got, subnetID, TypeSubnet)
 	if !hasLink(subnet, RelationMemberOf, TypeVPC, vpcID) {
@@ -84,9 +98,22 @@ func TestEmulatorDiscoversNetwork(t *testing.T) {
 	if !hasLink(group, RelationMemberOf, TypeVPC, vpcID) {
 		t.Fatalf("security group %s has no link to VPC %s: %#v", groupID, vpcID, group.Links)
 	}
+	wantAttributes(t, group, map[string]string{
+		"ingress_rule_count":   "1",
+		"ingress_1_protocol":   "tcp",
+		"ingress_1_from_port":  "22",
+		"ingress_1_to_port":    "22",
+		"ingress_1_source":     "0.0.0.0/0",
+		"egress_rule_count":    "1",
+		"egress_1_protocol":    "-1",
+		"egress_1_destination": "0.0.0.0/0",
+	})
 	routeTable := mustResource(t, got, routeTableID, TypeRouteTable)
 	if !hasLink(routeTable, RelationMemberOf, TypeVPC, vpcID) {
 		t.Fatalf("route table %s has no link to VPC %s: %#v", routeTableID, vpcID, routeTable.Links)
+	}
+	if !hasRoute(routeTable, "0.0.0.0/0", gatewayID) {
+		t.Fatalf("route table %s has no route to %s: %#v", routeTableID, gatewayID, routeTable.Attributes)
 	}
 	gateway := mustResource(t, got, gatewayID, TypeInternetGateway)
 	if !hasLink(gateway, RelationMemberOf, TypeVPC, vpcID) {
@@ -124,6 +151,31 @@ func TestEmulatorDiscoversNetwork(t *testing.T) {
 	still = awsText(t, ctx, "ec2", "describe-security-groups", "--group-ids", groupID, "--query", "SecurityGroups[0].GroupId", "--output", "text")
 	if still != groupID {
 		t.Fatalf("security group %s is missing after discovery", groupID)
+	}
+}
+
+// wantAttributes fails when a key does not have the wanted value.
+// The resource can have other keys.
+func wantAttributes(t *testing.T, res inventory.Resource, want map[string]string) {
+	t.Helper()
+	for key, value := range want {
+		if got := res.Attributes[key]; got != value {
+			t.Fatalf("%s %s attribute %s = %q, want %q\nattributes: %#v", res.Type, res.ID, key, got, value, res.Attributes)
+		}
+	}
+}
+
+// hasRoute reports whether a numbered route has the destination and the target.
+func hasRoute(res inventory.Resource, destination, target string) bool {
+	for n := 1; ; n++ {
+		prefix := fmt.Sprintf("route_%d_", n)
+		got, ok := res.Attributes[prefix+"destination"]
+		if !ok {
+			return false
+		}
+		if got == destination && res.Attributes[prefix+"target"] == target {
+			return true
+		}
 	}
 }
 

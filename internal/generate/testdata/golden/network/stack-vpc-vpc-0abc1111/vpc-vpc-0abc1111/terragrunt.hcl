@@ -6,10 +6,12 @@ terraform {
 }
 
 inputs = {
-  cidr             = "10.1.0.0/16"
-  instance_tenancy = "default"
-  region           = "us-east-1"
-  tags             = { Name = "app" }
+  cidr                 = "10.1.0.0/16"
+  enable_dns_hostnames = false
+  enable_dns_support   = true
+  instance_tenancy     = "default"
+  region               = "us-east-1"
+  tags                 = { Name = "app" }
 }
 
 generate "imports" {

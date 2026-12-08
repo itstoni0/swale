@@ -24,6 +24,12 @@ var publicMapping = Mapping{
 			Address: "aws_vpc.this[0]",
 			Inputs: []Input{
 				{From: "attribute:cidr_block", To: "cidr", Type: TypeString},
+				// The module sets both DNS inputs to true by default.
+				// AWS turns DNS host names off for a new VPC that is not the default VPC.
+				// The discovered values keep the import plan free of an update.
+				// Tag v6.9.0, file variables.tf.
+				{From: "attribute:enable_dns_hostnames", To: "enable_dns_hostnames", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:enable_dns_support", To: "enable_dns_support", Type: TypeBool, Convert: ConvertBool},
 				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: TypeString},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
