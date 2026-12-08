@@ -158,6 +158,13 @@ jobs:
       - name: Check Terragrunt HCL format
         run: terragrunt hcl fmt --check
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+      - name: Validate generated units
+        run: scripts/validate-units.sh
+
   # Run the smoke check against a local AWS Emulator.
   # This job uses dummy credentials only. It reads no secret.
   emulator:

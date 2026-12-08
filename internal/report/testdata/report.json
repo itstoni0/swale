@@ -1,0 +1,62 @@
+[
+  {
+    "rule": "SWL-RDS-001",
+    "severity": "critical",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: RDS storage is encrypted."
+  },
+  {
+    "rule": "SWL-RDS-002",
+    "severity": "critical",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: An RDS database is not publicly accessible."
+  },
+  {
+    "rule": "SWL-RDS-001",
+    "severity": "critical",
+    "resource": "aws_db_instance/b",
+    "reason": "Expected: RDS storage is encrypted."
+  },
+  {
+    "rule": "SWL-RDS-002",
+    "severity": "critical",
+    "resource": "aws_db_instance/b",
+    "reason": "Expected: An RDS database is not publicly accessible."
+  },
+  {
+    "rule": "SWL-RDS-003",
+    "severity": "high",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: An RDS database keeps backups for at least seven days."
+  },
+  {
+    "rule": "SWL-RDS-004",
+    "severity": "high",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: Deletion protection is on for an RDS database."
+  },
+  {
+    "rule": "SWL-RDS-003",
+    "severity": "high",
+    "resource": "aws_db_instance/b",
+    "reason": "Expected: An RDS database keeps backups for at least seven days."
+  },
+  {
+    "rule": "SWL-RDS-004",
+    "severity": "high",
+    "resource": "aws_db_instance/b",
+    "reason": "Expected: Deletion protection is on for an RDS database."
+  },
+  {
+    "rule": "SWL-RDS-005",
+    "severity": "medium",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: An RDS database runs in at least two Availability Zones."
+  },
+  {
+    "rule": "SWL-RDS-005",
+    "severity": "medium",
+    "resource": "aws_db_instance/b",
+    "reason": "Expected: An RDS database runs in at least two Availability Zones."
+  }
+]

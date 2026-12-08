@@ -16,7 +16,7 @@ resource "aws_lb_target_group" "this" {
 
 import {
   to = aws_lb_target_group.this
-  id = "tg-a"
+  id = "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc"
 }
 EOT
 }

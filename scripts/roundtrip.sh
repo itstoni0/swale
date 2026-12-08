@@ -14,6 +14,10 @@ export TG_TF_PATH=terraform
 scripts/emulator-smoke.sh
 go build -o "$out/swale" ./cmd/swale
 cp -R testdata/sample-repo "$out/repo"
+# A local Terraform resource gives each sample unit readable state.
+cat >"$out/repo/modules/empty/fixture.tf.json" <<'JSON'
+{"resource":{"terraform_data":{"fixture":{"input":"managed fixture"}}}}
+JSON
 for unit in subnet vpc; do
   (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
 done

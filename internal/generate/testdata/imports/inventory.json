@@ -66,7 +66,7 @@
         "port": "80",
         "target_type": "ip"
       },
-      "arn": "tg-a",
+      "arn": "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc",
       "links": [
         {
           "relation": "member_of",
@@ -80,10 +80,10 @@
       "id": "listener-a",
       "managed": "unmanaged",
       "attributes": {
-        "load_balancer_arn": "lb-a",
+        "load_balancer_arn": "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc",
         "port": "80",
         "protocol": "HTTP",
-        "default_actions": "[{\"Type\": \"forward\", \"Target\": \"tg-a\"}]"
+        "default_actions": "[{\"Type\": \"forward\", \"Target\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}]"
       }
     },
     {
@@ -101,7 +101,7 @@
       "id": "cluster/app",
       "managed": "unmanaged",
       "attributes": {
-        "load_balancer_bindings": "{\"tg-a\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"tg-a\"}}"
+        "load_balancer_bindings": "{\"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}}"
       }
     }
   ]

@@ -3,6 +3,7 @@ package generate
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/itstoni0/swale/internal/catalog"
@@ -105,5 +106,35 @@ func TestWriteOneReportsFileErrors(t *testing.T) {
 				t.Fatal("file was not closed")
 			}
 		})
+	}
+}
+
+func TestListenerActionBlocks(t *testing.T) {
+	for _, tc := range []struct{ actions, want string }{
+		{`[{"Type":"forward","Order":1,"Groups":[{"ARN":"tg","Weight":1}]}]`, "weight = 1"},
+		{`[{"Type":"redirect","Redirect":{"protocol":"HTTPS"}}]`, "redirect {"},
+		{`[{"Type":"fixed-response","Fixed":{"status_code":"404"}}]`, "fixed_response {"},
+		{"!", ""}, {`[{"Type":"redirect","Redirect":{"bad key":"v"}}]`, ""}, {`[{"Type":"unknown"}]`, ""},
+	} {
+		r := inventory.Resource{Type: "aws_lb_listener", ID: "listener", Managed: inventory.StatusUnmanaged, Attributes: map[string]string{"default_actions": tc.actions}}
+		blocks, err := listenerBlocks(r)
+		if tc.want == "" {
+			if err == nil {
+				t.Fatal(tc)
+			}
+			if _, err := Write(t.TempDir(), inventory.Inventory{Resources: []inventory.Resource{r}}, catalog.Public()); err == nil {
+				t.Fatal("invalid listener accepted")
+			}
+			continue
+		}
+		if err != nil || len(blocks) != 1 || !strings.Contains(blocks[0], tc.want) {
+			t.Fatalf("%v %v", blocks, err)
+		}
+	}
+	for _, raw := range []string{"!", `{"tg":{"container_port":0}}`} {
+		_, _, _, err := convertInput(inventory.Resource{Attributes: map[string]string{"load_balancer_bindings": raw}}, catalog.Input{Convert: catalog.ConvertBindings})
+		if err == nil {
+			t.Fatal(raw)
+		}
 	}
 }

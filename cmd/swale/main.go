@@ -24,6 +24,10 @@ import (
 
 type workspace struct{ dir, repo string }
 
+var discoverers = startup.DefaultDiscoverers
+var encodeInventory = inventory.Encode
+var exitProcess = os.Exit
+
 func (w workspace) run(ctx context.Context, op string) (any, error) {
 	file := filepath.Join(w.dir, "inventory.json")
 	if op == "discover" {
@@ -32,7 +36,7 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 			return nil, err
 		}
 		inv := inventory.Inventory{}
-		for _, read := range startup.DefaultDiscoverers() {
+		for _, read := range discoverers() {
 			resources, err := read(ctx, session)
 			if err != nil {
 				return nil, err
@@ -51,7 +55,7 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 			return nil, err
 		}
 		defer os.Remove(f.Name())
-		if err = errors.Join(inventory.Encode(f, inv), f.Close()); err != nil {
+		if err = errors.Join(encodeInventory(f, inv), f.Close()); err != nil {
 			return nil, err
 		}
 		return map[string]int{"resources": len(inv.Resources)}, os.Rename(f.Name(), file)
@@ -75,7 +79,7 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 	return nil, fmt.Errorf("unknown operation %q", op)
 }
 
-func (w workspace) serve(ctx context.Context) error {
+func (w workspace) server() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "swale", Version: "0.1.0"}, nil)
 	for _, tool := range []struct{ name, description string }{{"discover", "Discover AWS resources and check their managed status."}, {"report", "Grade the saved inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
 		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Description: tool.description}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
@@ -83,7 +87,7 @@ func (w workspace) serve(ctx context.Context) error {
 			return nil, result, err
 		})
 	}
-	return server.Run(ctx, &mcp.StdioTransport{})
+	return server
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
@@ -108,7 +112,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("unexpected positional argument")
 	}
 	if op == "mcp" {
-		return w.serve(ctx)
+		return w.server().Run(ctx, &mcp.StdioTransport{})
 	}
 	result, err := w.run(ctx, op)
 	if err != nil {
@@ -121,6 +125,6 @@ func main() {
 	defer cancel()
 	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		exitProcess(1)
 	}
 }

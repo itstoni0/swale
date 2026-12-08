@@ -20,10 +20,8 @@ func Write(dir string, findings []Finding) error {
 	if findings == nil {
 		findings = []Finding{}
 	}
-	data, err := json.MarshalIndent(findings, "", "  ")
-	if err != nil {
-		return err
-	}
+	// Finding has only string fields.
+	data, _ := json.MarshalIndent(findings, "", "  ")
 	var md strings.Builder
 	md.WriteString("# Swale recommendations\n\n")
 	if len(findings) == 0 {

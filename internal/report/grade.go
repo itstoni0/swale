@@ -192,7 +192,7 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		fargate := a["launch_type"] == "FARGATE"
 		targets := map[string]bool{}
 		for _, x := range all {
-			if x.Type == "aws_ecs_task_definition" && (x.ARN == a["task_definition"] || x.ID == a["task_definition"]) && slices.Contains(values(x, "compatibility", ""), "FARGATE") {
+			if x.Type == "aws_ecs_task_definition" && (a["task_definition"] != "" && (x.ARN == a["task_definition"] || x.ID == a["task_definition"])) && slices.Contains(values(x, "compatibility", ""), "FARGATE") {
 				fargate = true
 			}
 			if x.Type == "aws_lb_target_group" && x.Attributes["target_type"] == "ip" {

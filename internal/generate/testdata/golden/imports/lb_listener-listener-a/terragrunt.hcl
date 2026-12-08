@@ -7,12 +7,12 @@ generate "resource" {
   if_exists = "overwrite_terragrunt"
   contents  = <<-EOT
 resource "aws_lb_listener" "this" {
-  load_balancer_arn = "lb-a"
+  load_balancer_arn = "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc"
   port              = 80
   protocol          = "HTTP"
   default_action {
     type = "forward"
-    target_group_arn = "tg-a"
+    target_group_arn = "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc"
   }
 }
 

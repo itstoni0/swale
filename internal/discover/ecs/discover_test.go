@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -86,18 +87,19 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"status":                  "ACTIVE",
 		}, nil),
 		resource(TypeService, "web/api", arnServiceAPI, map[string]string{"Name": "api"}, map[string]string{
-			"assign_public_ip":     "ENABLED",
-			"cluster":              "web",
-			"desired_count":        "2",
-			"launch_type":          "FARGATE",
-			"running_count":        "1",
-			"security_group_1":     "sg-1",
-			"security_group_2":     "sg-2",
-			"security_group_count": "2",
-			"status":               "ACTIVE",
-			"target_group_1":       targetGroupARN,
-			"target_group_count":   "1",
-			"task_definition":      arnTaskWeb,
+			"assign_public_ip":       "ENABLED",
+			"cluster":                "web",
+			"desired_count":          "2",
+			"launch_type":            "FARGATE",
+			"running_count":          "1",
+			"security_group_1":       "sg-1",
+			"security_group_2":       "sg-2",
+			"security_group_count":   "2",
+			"status":                 "ACTIVE",
+			"load_balancer_bindings": fmt.Sprintf(`{"%s":{"container_name":"web","container_port":80,"target_group_arn":"%s"}}`, targetGroupARN, targetGroupARN),
+			"target_group_1":         targetGroupARN,
+			"target_group_count":     "1",
+			"task_definition":        arnTaskWeb,
 		}, []inventory.Link{
 			{Relation: network.RelationUses, TargetType: network.TypeSubnet, TargetID: "subnet-a"},
 			{Relation: network.RelationUses, TargetType: network.TypeSubnet, TargetID: "subnet-b"},
@@ -401,7 +403,7 @@ func happyClient() *fakeECS {
 					},
 				},
 				LoadBalancers: []ecstypes.LoadBalancer{
-					{TargetGroupArn: aws.String(targetGroupARN)},
+					{TargetGroupArn: aws.String(targetGroupARN), ContainerName: aws.String("web"), ContainerPort: aws.Int32(80)},
 					{TargetGroupArn: aws.String(" ")},
 				},
 				Tags: []ecstypes.Tag{{Key: aws.String("Name"), Value: aws.String("api")}},
@@ -495,12 +497,13 @@ func webTaskDefinition() *ecstypes.TaskDefinition {
 				},
 			},
 			{
+				Cpu: 1, Memory: aws.Int32(32), MemoryReservation: aws.Int32(8),
 				Name:      aws.String("app"),
 				Image:     aws.String("public.ecr.aws/docker/library/nginx:stable"),
 				Essential: aws.Bool(true),
 				PortMappings: []ecstypes.PortMapping{
 					{},
-					{ContainerPort: aws.Int32(8080)},
+					{ContainerPort: aws.Int32(8080), HostPort: aws.Int32(8080)},
 					{ContainerPort: aws.Int32(80), Protocol: ecstypes.TransportProtocolTcp},
 				},
 				Environment: []ecstypes.KeyValuePair{
@@ -559,7 +562,7 @@ func webTaskAttributes() map[string]string {
 		"container_3_image":                  "public.ecr.aws/docker/library/busybox:stable",
 		"container_3_name":                   "sidecar",
 		"container_count":                    "3",
-		"container_definitions":              `[{"essential":true,"image":"public.ecr.aws/docker/library/nginx:stable","name":"app","portMappings":[{"containerPort":8080},{"containerPort":80,"protocol":"tcp"}]},{"essential":false,"name":"logger"},{"image":"public.ecr.aws/docker/library/busybox:stable","name":"sidecar"}]`,
+		"container_definitions":              `[{"cpu":1,"essential":true,"image":"public.ecr.aws/docker/library/nginx:stable","memory":32,"memoryReservation":8,"name":"app","portMappings":[{"containerPort":8080,"hostPort":8080},{"containerPort":80,"protocol":"tcp"}]},{"essential":false,"name":"logger"},{"image":"public.ecr.aws/docker/library/busybox:stable","name":"sidecar"}]`,
 		"cpu":                                "256",
 		"execution_role_arn":                 execRoleARN,
 		"family":                             "web",

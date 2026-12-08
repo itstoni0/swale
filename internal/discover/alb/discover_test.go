@@ -596,3 +596,20 @@ func requestAction(req *http.Request) string {
 	}
 	return ""
 }
+
+func TestListenerActionInventory(t *testing.T) {
+	listener := elbv2types.Listener{ListenerArn: aws.String("listener"), Certificates: []elbv2types.Certificate{{CertificateArn: aws.String("cert")}}, DefaultActions: []elbv2types.Action{
+		{Type: "redirect", RedirectConfig: &elbv2types.RedirectActionConfig{Protocol: aws.String("HTTPS"), StatusCode: "HTTP_301"}},
+		{Type: "fixed-response", FixedResponseConfig: &elbv2types.FixedResponseActionConfig{ContentType: aws.String("text/plain"), StatusCode: aws.String("404")}},
+		{Type: "forward", ForwardConfig: &elbv2types.ForwardActionConfig{TargetGroups: []elbv2types.TargetGroupTuple{{TargetGroupArn: aws.String("target"), Weight: aws.Int32(1)}}}},
+	}}
+	r, ok := listenerResource(listener, inventory.Resource{}, "", "", nil)
+	if !ok || r.Attributes["certificate_arn"] != "cert" {
+		t.Fatal(r)
+	}
+	for _, want := range []string{"HTTPS", "HTTP_301", "404", "target"} {
+		if !strings.Contains(r.Attributes["default_actions"], want) {
+			t.Fatal(want)
+		}
+	}
+}
