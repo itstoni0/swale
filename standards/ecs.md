@@ -90,3 +90,45 @@ Each check uses attributes that ECS discovery stores.
 - Fail: The linked subnets use one Availability Zone.
 - Fail: A linked subnet has an empty availability_zone value.
 - Skip: The check does not apply when the service has no subnet link.
+
+## SWL-ECS-006
+
+- ID: SWL-ECS-006
+- Severity: high
+- Statement: A container does not use privileged mode.
+- Reason: A privileged container has root access to the host.
+- Source: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security-tasks-containers.html
+
+### Check
+
+- Resource type: aws_ecs_task_definition
+- Attribute keys: container_count
+- Attribute keys: container_N_privileged
+- Pass: container_count is a decimal integer of 1 or more.
+- Pass: Each privileged value is false, or the key is absent.
+- Fail: container_count is absent or is not an integer of 1 or more.
+- Fail: A privileged value is true or any other text.
+- Note: N goes from 1 to container_count.
+- Note: An absent key means that the task definition does not set the value.
+- Note: ECS does not use privileged mode when the value is not set.
+
+## SWL-ECS-007
+
+- ID: SWL-ECS-007
+- Severity: medium
+- Statement: A container has a read-only root file system.
+- Reason: A read-only root file system stops a change to the container files at run time.
+- Source: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/security-tasks-containers.html
+
+### Check
+
+- Resource type: aws_ecs_task_definition
+- Attribute keys: container_count
+- Attribute keys: container_N_readonly_root_filesystem
+- Pass: container_count is a decimal integer of 1 or more.
+- Pass: Each readonly_root_filesystem value is true.
+- Fail: container_count is absent or is not an integer of 1 or more.
+- Fail: A value is absent, false, or any other text.
+- Note: N goes from 1 to container_count.
+- Note: An absent key means that the task definition does not set the value.
+- Note: ECS uses a writable root file system when the value is not set.

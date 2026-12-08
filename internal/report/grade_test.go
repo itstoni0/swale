@@ -38,6 +38,8 @@ func TestRules(t *testing.T) {
 		{"SWL-S3-003", "aws_s3_bucket", attrs{"versioning": "Enabled"}, nil, nil, nil, nil},
 		{"SWL-S3-004", "aws_s3_bucket", attrs{"bucket_policy": deny}, attrs{"bucket_policy": allow}, nil, nil, nil},
 		{"SWL-S3-005", "aws_s3_bucket", attrs{"bucket_policy": deny}, attrs{"bucket_policy": allow}, nil, nil, nil},
+		{"SWL-S3-006", "aws_s3_account_public_access_block", attrs{"public_access_block": "true", "block_public_acls": "true", "ignore_public_acls": "true", "block_public_policy": "true", "restrict_public_buckets": "true"}, nil, nil, nil, nil},
+		{"SWL-S3-007", "aws_s3_bucket", attrs{"versioning": "Enabled", "mfa_delete": "Enabled"}, attrs{"versioning": "Enabled"}, nil, nil, nil},
 		{"SWL-IAM-001", "aws_iam_role", attrs{"trust_policy": trust}, attrs{"trust_policy": allow}, nil, nil, nil},
 		{"SWL-IAM-002", "aws_iam_role", attrs{"out_of_scope": "false", "inline_policy_1_document": trust}, attrs{"out_of_scope": "false", "inline_policy_1_document": allow}, nil, nil, nil},
 		{"SWL-IAM-003", "aws_iam_role", attrs{"out_of_scope": "false"}, attrs{"out_of_scope": "false", "attached_policy_1_arn": "arn:aws:iam::aws:policy/AdministratorAccess"}, nil, nil, nil},
@@ -48,6 +50,8 @@ func TestRules(t *testing.T) {
 		{"SWL-ECS-003", "aws_ecs_task_definition", attrs{"container_1_image": "app:v1"}, attrs{"container_1_image": "app:latest"}, nil, nil, nil},
 		{"SWL-ECS-004", "aws_ecs_service", attrs{"desired_count": "2"}, nil, nil, nil, nil},
 		{"SWL-ECS-005", "aws_ecs_service", nil, nil, []inventory.Link{use("a"), use("b")}, []inventory.Resource{a, b}, []inventory.Resource{a}},
+		{"SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_count": "1", "container_1_privileged": "false"}, attrs{"container_count": "1", "container_1_privileged": "true"}, nil, nil, nil},
+		{"SWL-ECS-007", "aws_ecs_task_definition", attrs{"container_count": "1", "container_1_readonly_root_filesystem": "true"}, attrs{"container_count": "1"}, nil, nil, nil},
 		{"SWL-ALB-001", "aws_lb", attrs{"scheme": "internet-facing"}, attrs{"scheme": "internet-facing"}, nil, []inventory.Resource{{Type: "aws_lb_listener", Attributes: attrs{"load_balancer": "v", "protocol": "HTTPS", "port": "443"}}}, nil},
 		{"SWL-ALB-002", "aws_lb_listener", attrs{"protocol": "HTTPS", "ssl_policy": "policy-TLS13-1-2"}, attrs{"protocol": "HTTPS"}, nil, nil, nil},
 		{"SWL-ALB-003", "aws_ecs_service", attrs{"launch_type": "FARGATE", "target_group_1": "tg"}, attrs{"launch_type": "FARGATE", "target_group_1": "tg"}, nil, []inventory.Resource{{Type: "aws_lb_target_group", ARN: "tg", Attributes: attrs{"target_type": "ip"}}}, nil},
@@ -71,6 +75,46 @@ func TestRules(t *testing.T) {
 			r.Attributes = ex.fail
 			if !fails(ex.rule, r, ex.bad) {
 				t.Error("fail fixture passed")
+			}
+		})
+	}
+}
+
+func TestRuleEdgeCases(t *testing.T) {
+	type attrs = map[string]string
+	block := attrs{"public_access_block": "true", "block_public_acls": "true", "ignore_public_acls": "true", "block_public_policy": "true", "restrict_public_buckets": "true"}
+	partial := attrs{"public_access_block": "true", "block_public_acls": "true", "ignore_public_acls": "true", "block_public_policy": "false", "restrict_public_buckets": "true"}
+	tests := []struct {
+		name, rule, typ string
+		attrs           attrs
+		fail            bool
+	}{
+		{"account block with one false key", "SWL-S3-006", "aws_s3_account_public_access_block", partial, true},
+		{"account block absent", "SWL-S3-006", "aws_s3_account_public_access_block", nil, true},
+		{"account rule skips a bucket", "SWL-S3-006", "aws_s3_bucket", nil, false},
+		{"bucket rule skips the account block", "SWL-S3-001", "aws_s3_account_public_access_block", nil, false},
+		{"bucket rule with a full block", "SWL-S3-001", "aws_s3_bucket", block, false},
+		{"mfa delete disabled", "SWL-S3-007", "aws_s3_bucket", attrs{"versioning": "Enabled", "mfa_delete": "Disabled"}, true},
+		{"mfa delete on a suspended bucket", "SWL-S3-007", "aws_s3_bucket", attrs{"versioning": "Suspended"}, false},
+		{"mfa delete with no versioning", "SWL-S3-007", "aws_s3_bucket", nil, false},
+		{"mfa delete rule skips a role", "SWL-S3-007", "aws_iam_role", attrs{"versioning": "Enabled"}, false},
+		{"privileged key absent", "SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_count": "1"}, false},
+		{"privileged other text", "SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_count": "1", "container_1_privileged": "yes"}, true},
+		{"privileged in the second container", "SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_count": "2", "container_1_privileged": "false", "container_2_privileged": "true"}, true},
+		{"privileged with no container count", "SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_1_privileged": "false"}, true},
+		{"privileged with a bad container count", "SWL-ECS-006", "aws_ecs_task_definition", attrs{"container_count": "0"}, true},
+		{"privileged rule skips a service", "SWL-ECS-006", "aws_ecs_service", nil, false},
+		{"read-only root false", "SWL-ECS-007", "aws_ecs_task_definition", attrs{"container_count": "1", "container_1_readonly_root_filesystem": "false"}, true},
+		{"read-only root in each container", "SWL-ECS-007", "aws_ecs_task_definition", attrs{"container_count": "2", "container_1_readonly_root_filesystem": "true", "container_2_readonly_root_filesystem": "true"}, false},
+		{"read-only root absent in the second container", "SWL-ECS-007", "aws_ecs_task_definition", attrs{"container_count": "2", "container_1_readonly_root_filesystem": "true"}, true},
+		{"read-only root with no container count", "SWL-ECS-007", "aws_ecs_task_definition", attrs{"container_1_readonly_root_filesystem": "true"}, true},
+		{"read-only root rule skips a service", "SWL-ECS-007", "aws_ecs_service", nil, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := inventory.Resource{Type: tc.typ, ID: "v", Attributes: tc.attrs}
+			if got := fails(tc.rule, r, nil); got != tc.fail {
+				t.Fatalf("fails = %v, want %v", got, tc.fail)
 			}
 		})
 	}
