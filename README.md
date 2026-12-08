@@ -36,11 +36,38 @@ Swale records a removal only for the account and the Region of the scan, and onl
 The command prints a JSON summary of the resources that were added, changed, and removed.
 `swale report` and `swale generate` read the current resources from the store.
 
+## Keep the inventory current
+
+`swale watch` keeps the inventory current while it runs.
+
+```sh
+swale watch -repo /path/to/terragrunt/repo -dir "$work" -interval 15m
+```
+
+The command does one scan at startup and then one scan at each interval.
+The interval is the time from the start of one scan to the start of the next scan.
+When a scan takes more time than the interval, Swale skips the scans that were due during that scan.
+Two scans never run at the same time.
+
+Each scan appends one JSON line to `scan-log.jsonl` in the output directory.
+The line holds the scan time, the counts by type, and the IDs that were added, changed, and removed.
+The line also holds the names of the discoverers that failed and the error text.
+A failed scan does not stop the command.
+The command also writes each line to standard output.
+
+An interrupt signal (Ctrl-C) or SIGTERM stops the command after the current scan writes its result.
+A second signal stops the command immediately.
+When Swale cannot write to the scan log, the command stops with an error.
+
 For an MCP client, set the command to `swale` and the arguments to
 `mcp -repo /path/to/terragrunt/repo -dir /path/to/private/output`.
 The stdio server exposes the same discover, report, and generate operations.
 It also exposes the `ledger_append`, `ledger_verify`, and `ledger_export` tools.
 It also exposes the list, show, history, blame, and changes queries as tools with the same names.
+Add `-refresh 15m` to the arguments, so that the server keeps the inventory current while it runs.
+The refresh uses the same schedule and the same scan log as `swale watch`.
+A discover tool call and a refresh scan never run at the same time.
+When Swale cannot write to the scan log, the server stops with an error.
 
 Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
 The generated unit sources and the materialized stack have separate paths.
