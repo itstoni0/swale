@@ -12,6 +12,7 @@ package ecs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -339,6 +340,17 @@ func serviceResource(item ecstypes.Service, account, region, clusterName string)
 	attrs = addString(attrs, "assign_public_ip", assignPublicIP(item))
 	attrs = addList(attrs, "security_group", securityGroups(item))
 	attrs = addList(attrs, "target_group", targetGroups(item))
+	bindings := map[string]map[string]any{}
+	for _, lb := range item.LoadBalancers {
+		arn, name := aws.ToString(lb.TargetGroupArn), aws.ToString(lb.ContainerName)
+		if arn != "" && name != "" && lb.ContainerPort != nil {
+			bindings[arn] = map[string]any{"target_group_arn": arn, "container_name": name, "container_port": *lb.ContainerPort}
+		}
+	}
+	if len(bindings) > 0 {
+		data, _ := json.Marshal(bindings)
+		attrs = addString(attrs, "load_balancer_bindings", string(data))
+	}
 	res.Attributes = attrs
 	res.Links = serviceLinks(item)
 	return res, true
@@ -505,7 +517,43 @@ func addContainers(attrs map[string]string, containers []ecstypes.ContainerDefin
 		return attrs
 	}
 	attrs = addString(attrs, "container_count", strconv.Itoa(len(kept)))
+	definitions := make([]map[string]any, 0, len(kept))
 	for i, container := range kept {
+		definition := map[string]any{"name": strings.TrimSpace(aws.ToString(container.Name))}
+		if container.Image != nil {
+			definition["image"] = aws.ToString(container.Image)
+		}
+		if container.Essential != nil {
+			definition["essential"] = *container.Essential
+		}
+		if container.Cpu != 0 {
+			definition["cpu"] = container.Cpu
+		}
+		if container.Memory != nil {
+			definition["memory"] = *container.Memory
+		}
+		if container.MemoryReservation != nil {
+			definition["memoryReservation"] = *container.MemoryReservation
+		}
+		var ports []map[string]any
+		for _, port := range container.PortMappings {
+			if port.ContainerPort == nil {
+				continue
+			}
+			binding := map[string]any{"containerPort": *port.ContainerPort}
+			if port.HostPort != nil {
+				binding["hostPort"] = *port.HostPort
+			}
+			if port.Protocol != "" {
+				binding["protocol"] = string(port.Protocol)
+			}
+			ports = append(ports, binding)
+		}
+		if len(ports) > 0 {
+			definition["portMappings"] = ports
+		}
+		definitions = append(definitions, definition)
+
 		prefix := "container_" + strconv.Itoa(i+1)
 		attrs = addString(attrs, prefix+"_name", strings.TrimSpace(aws.ToString(container.Name)))
 		attrs = addString(attrs, prefix+"_image", strings.TrimSpace(aws.ToString(container.Image)))
@@ -517,6 +565,8 @@ func addContainers(attrs map[string]string, containers []ecstypes.ContainerDefin
 			attrs = addString(attrs, prefix+"_repository_credentials", inventory.Redacted)
 		}
 	}
+	data, _ := json.Marshal(definitions)
+	attrs = addString(attrs, "container_definitions", string(data))
 	return attrs
 }
 

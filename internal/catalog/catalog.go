@@ -86,6 +86,8 @@ const (
 	ConvertEnabled      = "enabled_disabled"
 	ConvertECSName      = "ecs_service_name"
 	ConvertECSCluster   = "ecs_cluster_arn"
+	ConvertBindings     = "ecs_load_balancers"
+	ConvertIndexMap     = "index_map"
 	ConvertIndexList    = "index_list"
 	ConvertLinkList     = "link_list"
 )
@@ -213,8 +215,8 @@ func validateRaw(resourceType string, entry Entry) error {
 	if entry.Version != "" {
 		return wrap(resourceType, ErrRawField)
 	}
-	if len(entry.Inputs) != 0 {
-		return wrap(resourceType, ErrRawField)
+	if err := validateInputs(resourceType, entry.Inputs); err != nil {
+		return err
 	}
 	if strings.TrimSpace(entry.Reason) == "" {
 		return wrap(resourceType, ErrNoReason)
@@ -353,6 +355,10 @@ func convertMatches(input Input) bool {
 		return typ == TypeString && input.From == "id"
 	case ConvertECSCluster:
 		return typ == TypeString && input.From == "attribute:cluster"
+	case ConvertBindings:
+		return typ == TypeMap && input.From == "attribute:load_balancer_bindings"
+	case ConvertIndexMap:
+		return typ == TypeMap && indexFrom.MatchString(input.From)
 	case ConvertIndexList:
 		return typ == TypeList && indexFrom.MatchString(input.From)
 	case ConvertLinkList:

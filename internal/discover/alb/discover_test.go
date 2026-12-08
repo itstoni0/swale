@@ -68,17 +68,18 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"type":                 "application",
 		}, webLinks),
 		resource(TypeListener, arnOrphan, arnOrphan, nil, map[string]string{
-			"port":     "80",
-			"protocol": "HTTP",
+			"load_balancer_arn": arnMissing,
+			"port":              "80",
+			"protocol":          "HTTP",
 		}, nil),
 		resource(TypeListener, arnHTTPS, arnHTTPS, map[string]string{"Name": "https"}, map[string]string{
-			"load_balancer": "web",
-			"port":          "443",
-			"protocol":      "HTTPS",
-			"ssl_policy":    sslPolicy,
+			"load_balancer": "web", "load_balancer_arn": arnWebLB,
+			"port":       "443",
+			"protocol":   "HTTPS",
+			"ssl_policy": sslPolicy,
 		}, listenerLinks),
 		resource(TypeListener, arnHTTP, arnHTTP, nil, map[string]string{
-			"load_balancer": "web",
+			"load_balancer": "web", "load_balancer_arn": arnWebLB,
 		}, listenerLinks),
 		resource(TypeTargetGroup, "hook", "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/hook", nil, map[string]string{
 			"target_type": "lambda",
@@ -594,4 +595,21 @@ func requestAction(req *http.Request) string {
 		return req.URL.Query().Get("Action")
 	}
 	return ""
+}
+
+func TestListenerActionInventory(t *testing.T) {
+	listener := elbv2types.Listener{ListenerArn: aws.String("listener"), Certificates: []elbv2types.Certificate{{CertificateArn: aws.String("cert")}}, DefaultActions: []elbv2types.Action{
+		{Type: "redirect", RedirectConfig: &elbv2types.RedirectActionConfig{Protocol: aws.String("HTTPS"), StatusCode: "HTTP_301"}},
+		{Type: "fixed-response", FixedResponseConfig: &elbv2types.FixedResponseActionConfig{ContentType: aws.String("text/plain"), StatusCode: aws.String("404")}},
+		{Type: "forward", ForwardConfig: &elbv2types.ForwardActionConfig{TargetGroups: []elbv2types.TargetGroupTuple{{TargetGroupArn: aws.String("target"), Weight: aws.Int32(1)}}}},
+	}}
+	r, ok := listenerResource(listener, inventory.Resource{}, "", "", nil)
+	if !ok || r.Attributes["certificate_arn"] != "cert" {
+		t.Fatal(r)
+	}
+	for _, want := range []string{"HTTPS", "HTTP_301", "404", "target"} {
+		if !strings.Contains(r.Attributes["default_actions"], want) {
+			t.Fatal(want)
+		}
+	}
 }

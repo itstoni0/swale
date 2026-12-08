@@ -7,6 +7,8 @@ generate "resource" {
   if_exists = "overwrite_terragrunt"
   contents  = <<-EOT
 resource "aws_subnet" "this" {
+  tags   = { Name = "app-a" }
+  vpc_id = "vpc-0abc1111"
 }
 
 import {

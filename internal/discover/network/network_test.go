@@ -155,12 +155,13 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 		natGateways: pages[ec2types.NatGateway]{items: [][]ec2types.NatGateway{
 			{
 				{
-					NatGatewayId:     aws.String("nat-1"),
-					State:            ec2types.NatGatewayStateAvailable,
-					VpcId:            aws.String("vpc-1"),
-					SubnetId:         aws.String("subnet-1"),
-					ConnectivityType: ec2types.ConnectivityTypePublic,
-					Tags:             []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("nat")}},
+					NatGatewayAddresses: []ec2types.NatGatewayAddress{{AllocationId: aws.String("eipalloc-test")}},
+					NatGatewayId:        aws.String("nat-1"),
+					State:               ec2types.NatGatewayStateAvailable,
+					VpcId:               aws.String("vpc-1"),
+					SubnetId:            aws.String("subnet-1"),
+					ConnectivityType:    ec2types.ConnectivityTypePublic,
+					Tags:                []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("nat")}},
 				},
 				{
 					NatGatewayId: aws.String("nat-deleted"),
@@ -260,6 +261,7 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 		resource(TypeInternetGateway, "igw-3", "arn:aws:ec2:us-east-1:111122223333:internet-gateway/igw-3", nil, nil, []inventory.Link{memberOf("vpc-1"), memberOf("vpc-2")}),
 		resource(TypeInternetGateway, "igw-4", "arn:aws:ec2:us-east-1:111122223333:internet-gateway/igw-4", nil, nil, nil),
 		resource(TypeNATGateway, "nat-1", "arn:aws:ec2:us-east-1:111122223333:natgateway/nat-1", map[string]string{"Name": "nat"}, map[string]string{
+			"allocation_id":     "eipalloc-test",
 			"connectivity_type": "public",
 			"state":             "available",
 		}, []inventory.Link{memberOf("vpc-1"), usesSubnet("subnet-1")}),

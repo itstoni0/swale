@@ -128,7 +128,8 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Install Terragrunt
+      - &install-terragrunt
+        name: Install Terragrunt
         shell: bash
         run: |
           url="https://github.com/gruntwork-io/terragrunt/releases/download/v${TERRAGRUNT_VERSION}/terragrunt_linux_amd64"
@@ -157,6 +158,13 @@ jobs:
       - name: Check Terragrunt HCL format
         run: terragrunt hcl fmt --check
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+      - name: Validate generated units
+        run: scripts/validate-units.sh
+
   # Run the smoke check against a local AWS Emulator.
   # This job uses dummy credentials only. It reads no secret.
   emulator:
@@ -171,7 +179,8 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@v7
 
-      - name: Install AWS Emulator
+      - &install-emulator
+        name: Install AWS Emulator
         shell: bash
         run: |
           url="https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/aws-emulator_${EMULATOR_VERSION}-1_amd64.deb"
@@ -202,7 +211,8 @@ jobs:
 
       # Start the emulator as the runner user, not with sudo.
       # The emulator writes its CA file under $HOME, and the smoke check reads it there.
-      - name: Start AWS Emulator
+      - &start-emulator
+        name: Start AWS Emulator
         shell: bash
         run: |
           nohup aws-emulator --telemetry off --auth off >"$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -244,7 +254,8 @@ jobs:
 
       # Show the log and stop the emulator with SIGTERM.
       # A clean stop removes the CA file.
-      - name: Stop AWS Emulator
+      - &stop-emulator
+        name: Stop AWS Emulator
         if: always()
         shell: bash
         run: |
@@ -270,3 +281,34 @@ jobs:
           done
           echo "The emulator did not stop in 30 seconds." >&2
           exit 1
+
+  roundtrip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      TERRAGRUNT_VERSION: "1.2.4"
+      TERRAGRUNT_SHA256: "333353b0cf5de257062f8794028f6dafe3c321782776b3ae8462954afa740bf7"
+      EMULATOR_VERSION: "1.0.385"
+      EMULATOR_DEB_SHA256: "5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+      - *install-terragrunt
+      - *install-emulator
+      - *start-emulator
+      - name: Verify imports against AWS Emulator
+        run: scripts/roundtrip.sh "$RUNNER_TEMP/roundtrip"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: roundtrip
+          path: |
+            ${{ runner.temp }}/roundtrip/report.*
+            ${{ runner.temp }}/roundtrip/*.plan.json
+      - *stop-emulator

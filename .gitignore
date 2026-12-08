@@ -21,3 +21,5 @@ coverage.out
 *.tfstate.*
 crash.log
 *.tfplan
+
+/.swale/

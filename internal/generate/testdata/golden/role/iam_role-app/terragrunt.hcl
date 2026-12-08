@@ -9,6 +9,7 @@ inputs = {
   name                            = "app"
   override_trust_policy_documents = ["{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Principal\":{\"Service\":\"ec2.amazonaws.com\"},\"Action\":\"sts:AssumeRole\"}]}"]
   path                            = "/"
+  policies                        = { policy_1 = "arn:aws:iam::111122223333:policy/app" }
   tags                            = { Name = "app" }
   use_name_prefix                 = false
 }

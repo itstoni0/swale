@@ -70,9 +70,35 @@ func convertInput(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		return attrValue{name: input.To, value: lineValue{text: input.Literal}}, true, nil, nil
 	}
 	switch input.Convert {
+	case catalog.ConvertBindings:
+		raw := res.Attributes["load_balancer_bindings"]
+		if raw == "" {
+			return attrValue{}, false, nil, nil
+		}
+		var bindings map[string]struct {
+			ARN  string `json:"target_group_arn"`
+			Name string `json:"container_name"`
+			Port int    `json:"container_port"`
+		}
+		if err := json.Unmarshal([]byte(raw), &bindings); err != nil {
+			return attrValue{}, false, nil, convertErr(res, input.To, "invalid load balancer bindings")
+		}
+		var entries []attrValue
+		for _, key := range slices.Sorted(maps.Keys(bindings)) {
+			lb := bindings[key]
+			if lb.ARN == "" || lb.Name == "" || lb.Port < 1 || lb.Port > 65535 {
+				return attrValue{}, false, nil, convertErr(res, input.To, "invalid load balancer binding")
+			}
+			entries = append(entries, attrValue{name: key, value: objectValue{attrs: []attrValue{
+				{name: "target_group_arn", value: lineValue{text: quoteHCL(lb.ARN)}},
+				{name: "container_name", value: lineValue{text: quoteHCL(lb.Name)}},
+				{name: "container_port", value: lineValue{text: strconv.Itoa(lb.Port)}},
+			}}})
+		}
+		return attrValue{name: input.To, value: objectValue{attrs: entries}}, true, nil, nil
 	case catalog.ConvertStringMap:
 		return convertTags(res, input)
-	case catalog.ConvertIndexList:
+	case catalog.ConvertIndexList, catalog.ConvertIndexMap:
 		return convertIndex(res, input)
 	case catalog.ConvertLinkList:
 		return convertLinkList(res, input)
@@ -166,6 +192,13 @@ func convertIndex(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		}
 		keys = append(keys, pair.key)
 		items = append(items, lineValue{text: quoteHCL(pair.value)})
+	}
+	if input.Convert == catalog.ConvertIndexMap {
+		attrs := make([]attrValue, len(items))
+		for i, item := range items {
+			attrs[i] = attrValue{name: "policy_" + strconv.Itoa(pairs[i].n), value: item}
+		}
+		return attrValue{name: input.To, value: objectValue{attrs: attrs}}, true, keys, nil
 	}
 	return attrValue{name: input.To, value: listValue{items: items}}, true, keys, nil
 }

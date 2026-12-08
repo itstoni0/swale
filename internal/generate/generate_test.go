@@ -32,7 +32,6 @@ func TestGoldenFiles(t *testing.T) {
 			name: "role",
 			inv:  roleInventory(),
 			unmapped: []string{
-				"attached_policy_1_arn",
 				"attached_policy_1_document",
 				"attached_policy_1_name",
 			},
@@ -1459,5 +1458,44 @@ func assertNoSecretText(t *testing.T, dir string) {
 	text := treeText(t, dir)
 	if strings.Contains(text, inventory.Redacted) {
 		t.Fatalf("output contains the redacted marker\n%s", text)
+	}
+}
+
+func TestImportedUnits(t *testing.T) {
+	f, err := os.Open("testdata/imports/inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	inv, err := inventory.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := generate.Write(dir, inv, catalog.Public()); err != nil {
+		t.Fatal(err)
+	}
+	compareGolden(t, dir, "testdata/golden/imports")
+}
+
+func TestRetryAfterPartialWrite(t *testing.T) {
+	dir := t.TempDir()
+	inv := bucketInventory()
+	inv.Resources = append(inv.Resources, roleInventory().Resources...)
+	conflict := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	if err := os.MkdirAll(filepath.Dir(conflict), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(conflict, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generate.Write(dir, inv, catalog.Public()); !errors.Is(err, generate.ErrExists) {
+		t.Fatal(err)
+	}
+	if err := os.Remove(conflict); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := generate.Write(dir, inv, catalog.Public()); err != nil {
+		t.Fatal(err)
 	}
 }

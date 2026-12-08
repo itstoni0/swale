@@ -10,6 +10,7 @@ package alb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -315,6 +316,19 @@ func listListeners(ctx context.Context, client api, loadBalancerARN string) ([]e
 	}
 }
 
+// ListenerAction holds the read-only settings used in the generated default action.
+type ListenerAction struct {
+	Type            string
+	Order           *int32
+	Target          string
+	Redirect, Fixed map[string]string
+	Groups          []ListenerTarget
+}
+type ListenerTarget struct {
+	ARN    string
+	Weight *int32
+}
+
 func listenerResource(item elbv2types.Listener, parent inventory.Resource, account, region string, tags map[string]map[string]string) (inventory.Resource, bool) {
 	arn := strings.TrimSpace(aws.ToString(item.ListenerArn))
 	if arn == "" {
@@ -326,6 +340,38 @@ func listenerResource(item elbv2types.Listener, parent inventory.Resource, accou
 	attrs = addInt32(attrs, "port", item.Port)
 	attrs = addString(attrs, "protocol", strings.TrimSpace(string(item.Protocol)))
 	attrs = addString(attrs, "ssl_policy", strings.TrimSpace(aws.ToString(item.SslPolicy)))
+	attrs = addString(attrs, "load_balancer_arn", aws.ToString(item.LoadBalancerArn))
+	if len(item.Certificates) > 0 {
+		attrs = addString(attrs, "certificate_arn", aws.ToString(item.Certificates[0].CertificateArn))
+	}
+	var actions []ListenerAction
+	for _, action := range item.DefaultActions {
+		value := ListenerAction{Type: string(action.Type), Order: action.Order, Target: aws.ToString(action.TargetGroupArn)}
+		if cfg := action.RedirectConfig; cfg != nil {
+			value.Redirect = map[string]string{"status_code": string(cfg.StatusCode)}
+			for k, v := range map[string]*string{"host": cfg.Host, "path": cfg.Path, "port": cfg.Port, "protocol": cfg.Protocol, "query": cfg.Query} {
+				if v != nil {
+					value.Redirect[k] = *v
+				}
+			}
+		}
+		if cfg := action.FixedResponseConfig; cfg != nil {
+			value.Fixed = map[string]string{"content_type": aws.ToString(cfg.ContentType)}
+			if cfg.StatusCode != nil {
+				value.Fixed["status_code"] = *cfg.StatusCode
+			}
+		}
+		if cfg := action.ForwardConfig; cfg != nil && value.Target == "" {
+			for _, t := range cfg.TargetGroups {
+				value.Groups = append(value.Groups, ListenerTarget{aws.ToString(t.TargetGroupArn), t.Weight})
+			}
+		}
+		actions = append(actions, value)
+	}
+	if len(actions) > 0 {
+		data, _ := json.Marshal(actions)
+		attrs = addString(attrs, "default_actions", string(data))
+	}
 	if parent.ID != "" {
 		attrs = addString(attrs, "load_balancer", parent.ID)
 		links := appendLink(nil, network.RelationMemberOf, TypeLoadBalancer, parent.ID)

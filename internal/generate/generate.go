@@ -153,7 +153,14 @@ func plan(selected []inventory.Resource, mapping catalog.Mapping) ([]planned, Re
 			unitNames = append(unitNames, unit)
 			rel := unitRel(stack, unit)
 			report.Units = append(report.Units, rel)
-			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs)})
+			var blocks []string
+			if res.Type == alb.TypeListener && entry.Source == "" {
+				blocks, err = listenerBlocks(res)
+				if err != nil {
+					return nil, Report{}, err
+				}
+			}
+			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs, blocks...)})
 		}
 		if stack != "" {
 			slices.Sort(unitNames)
@@ -233,11 +240,16 @@ func writeFiles(dir string, files []planned) error {
 	if len(files) == 0 {
 		return nil
 	}
+	var created []string
 	for _, file := range files {
 		path := filepath.Join(dir, filepath.FromSlash(file.rel))
 		if err := writeOne(path, file.body); err != nil {
+			for _, newPath := range created {
+				err = errors.Join(err, os.Remove(newPath))
+			}
 			return err
 		}
+		created = append(created, path)
 	}
 	return nil
 }
@@ -253,22 +265,16 @@ func writeOne(path, body string) error {
 		}
 		return fmt.Errorf("generate units: %w", err)
 	}
-	if _, err := f.WriteString(body); err != nil {
-		cerr := f.Close()
-		if cerr != nil {
-			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
-		}
-		return fmt.Errorf("generate units: %w", err)
+	_, err = f.WriteString(body)
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		cerr := f.Close()
-		if cerr != nil {
-			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
+	if err = errors.Join(err, f.Close()); err != nil {
+		removeErr := os.Remove(path)
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
 		}
-		return fmt.Errorf("generate units: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("generate units: %w", err)
+		return fmt.Errorf("generate units: %w", errors.Join(err, removeErr))
 	}
 	return nil
 }

@@ -59,7 +59,7 @@ func TestPublicCopyIsIndependent(t *testing.T) {
 		t.Fatalf("vpc address = %#v", vpc)
 	}
 	subnet, ok := second.Lookup(network.TypeSubnet)
-	if !ok || len(subnet.Inputs) != 0 {
+	if !ok || len(subnet.Inputs) != len(entry.Inputs)-1 {
 		t.Fatalf("subnet inputs = %#v", subnet.Inputs)
 	}
 }
@@ -276,11 +276,11 @@ func TestValidateRejectsBadEntries(t *testing.T) {
 					network.TypeVPC: {
 						Address: "aws_vpc.this",
 						Reason:  "raw",
-						Inputs:  []catalog.Input{{From: "id", To: "name"}},
+						Inputs:  []catalog.Input{{From: "id", To: "invalid field"}},
 					},
 				},
 			},
-			want: catalog.ErrRawField,
+			want: catalog.ErrBadInput,
 		},
 		{
 			name: "raw no reason",
@@ -1007,19 +1007,40 @@ func publicEntries() map[string]catalog.Entry {
 		},
 		network.TypeSubnet: {
 			Address: "aws_subnet.this",
-			Reason:  "The vpc module v6.9.0 creates aws_subnet.public, aws_subnet.private, aws_subnet.database, aws_subnet.redshift, aws_subnet.elasticache, aws_subnet.intra, and aws_subnet.outpost. Each resource uses count. There is no module for one subnet.",
+			Inputs: []catalog.Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:cidr_block", To: "cidr_block"},
+				{From: "attribute:availability_zone", To: "availability_zone"},
+				{From: "attribute:map_public_ip_on_launch", To: "map_public_ip_on_launch", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_subnet.public, aws_subnet.private, aws_subnet.database, aws_subnet.redshift, aws_subnet.elasticache, aws_subnet.intra, and aws_subnet.outpost. Each resource uses count. There is no module for one subnet.",
 		},
 		network.TypeRouteTable: {
 			Address: "aws_route_table.this",
-			Reason:  "The vpc module v6.9.0 creates aws_route_table.public, aws_route_table.private, aws_route_table.database, aws_route_table.redshift, aws_route_table.elasticache, and aws_route_table.intra. Each resource uses count. There is no module for one route table.",
+			Inputs: []catalog.Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_route_table.public, aws_route_table.private, aws_route_table.database, aws_route_table.redshift, aws_route_table.elasticache, and aws_route_table.intra. Each resource uses count. There is no module for one route table.",
 		},
 		network.TypeInternetGateway: {
 			Address: "aws_internet_gateway.this",
-			Reason:  "The vpc module v6.9.0 creates aws_internet_gateway.this[0] only as part of the network. There is no module for one internet gateway.",
+			Inputs: []catalog.Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_internet_gateway.this[0] only as part of the network. There is no module for one internet gateway.",
 		},
 		network.TypeNATGateway: {
 			Address: "aws_nat_gateway.this",
-			Reason:  "The vpc module v6.9.0 creates aws_nat_gateway.this with count. The count is not always one. There is no module for one NAT gateway.",
+			Inputs: []catalog.Input{
+				{From: "link:uses:aws_subnet", To: "subnet_id"},
+				{From: "attribute:allocation_id", To: "allocation_id"},
+				{From: "attribute:connectivity_type", To: "connectivity_type"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_nat_gateway.this with count. The count is not always one. There is no module for one NAT gateway.",
 		},
 		network.TypeSecurityGroup: {
 			Source:  "https://github.com/terraform-aws-modules/terraform-aws-security-group.git",
@@ -1056,6 +1077,7 @@ func publicEntries() map[string]catalog.Entry {
 			Address: "aws_iam_role.this[0]",
 			Inputs: []catalog.Input{
 				{From: "id", To: "name", Type: catalog.TypeString},
+				{From: "index:attached_policy:arn", To: "policies", Type: catalog.TypeMap, Convert: catalog.ConvertIndexMap},
 				{From: "attribute:path", To: "path", Type: catalog.TypeString},
 				{From: "attribute:trust_policy", To: "override_trust_policy_documents", Type: catalog.TypeList, Convert: catalog.ConvertJSONList},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
@@ -1078,6 +1100,7 @@ func publicEntries() map[string]catalog.Entry {
 			Address: "aws_ecs_service.this[0]",
 			Inputs: []catalog.Input{
 				{From: "id", To: "name", Type: catalog.TypeString, Convert: catalog.ConvertECSName},
+				{From: "attribute:load_balancer_bindings", To: "load_balancer", Type: catalog.TypeMap, Convert: catalog.ConvertBindings},
 				{From: "attribute:launch_type", To: "launch_type", Type: catalog.TypeString},
 				{From: "attribute:desired_count", To: "desired_count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
 				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled},
@@ -1096,7 +1119,17 @@ func publicEntries() map[string]catalog.Entry {
 		},
 		ecs.TypeTaskDefinition: {
 			Address: "aws_ecs_task_definition.this",
-			Reason:  "The ecs service module creates aws_ecs_task_definition.this[0] only together with a service. The container-definition module does not declare aws_ecs_task_definition. There is no module for one task definition.",
+			Inputs: []catalog.Input{
+				{From: "attribute:family", To: "family"},
+				{From: "attribute:container_definitions", To: "container_definitions"},
+				{From: "attribute:network_mode", To: "network_mode"},
+				{From: "attribute:cpu", To: "cpu"},
+				{From: "attribute:memory", To: "memory"},
+				{From: "attribute:execution_role_arn", To: "execution_role_arn"},
+				{From: "attribute:task_role_arn", To: "task_role_arn"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The ecs service module creates aws_ecs_task_definition.this[0] only together with a service. The container-definition module does not declare aws_ecs_task_definition. There is no module for one task definition.",
 		},
 		alb.TypeLoadBalancer: {
 			Source:  "https://github.com/terraform-aws-modules/terraform-aws-alb.git",
@@ -1116,11 +1149,27 @@ func publicEntries() map[string]catalog.Entry {
 		},
 		alb.TypeListener: {
 			Address: "aws_lb_listener.this",
-			Reason:  "The alb module v10.5.1 creates aws_lb_listener.this with for_each. The key is chosen by the caller. There is no single address for one listener.",
+			Inputs: []catalog.Input{
+				{From: "attribute:load_balancer_arn", To: "load_balancer_arn"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+				{From: "attribute:ssl_policy", To: "ssl_policy"},
+				{From: "attribute:certificate_arn", To: "certificate_arn"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_listener.this with for_each. The key is chosen by the caller. There is no single address for one listener.",
 		},
 		alb.TypeTargetGroup: {
 			Address: "aws_lb_target_group.this",
-			Reason:  "The alb module v10.5.1 creates aws_lb_target_group.this with for_each. The key is chosen by the caller. There is no single address for one target group.",
+			Inputs: []catalog.Input{
+				{From: "id", To: "name"},
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
+				{From: "attribute:target_type", To: "target_type"},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_target_group.this with for_each. The key is chosen by the caller. There is no single address for one target group.",
 		},
 		rds.TypeDBInstance: {
 			Source:  "https://github.com/terraform-aws-modules/terraform-aws-rds.git//modules/db_instance",
