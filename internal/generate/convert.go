@@ -72,7 +72,7 @@ func convertInput(res inventory.Resource, input catalog.Input) (attrValue, bool,
 	switch input.Convert {
 	case catalog.ConvertStringMap:
 		return convertTags(res, input)
-	case catalog.ConvertIndexList:
+	case catalog.ConvertIndexList, catalog.ConvertIndexMap:
 		return convertIndex(res, input)
 	case catalog.ConvertLinkList:
 		return convertLinkList(res, input)
@@ -166,6 +166,13 @@ func convertIndex(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		}
 		keys = append(keys, pair.key)
 		items = append(items, lineValue{text: quoteHCL(pair.value)})
+	}
+	if input.Convert == catalog.ConvertIndexMap {
+		attrs := make([]attrValue, len(items))
+		for i, item := range items {
+			attrs[i] = attrValue{name: "policy_" + strconv.Itoa(pairs[i].n), value: item}
+		}
+		return attrValue{name: input.To, value: objectValue{attrs: attrs}}, true, keys, nil
 	}
 	return attrValue{name: input.To, value: listValue{items: items}}, true, keys, nil
 }

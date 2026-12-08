@@ -308,6 +308,12 @@ func natGatewayResource(item ec2types.NatGateway, account, region string) (inven
 	res := baseResource(TypeNATGateway, id, "", account, region, "natgateway")
 	res.Tags = tagMap(item.Tags)
 	var attrs map[string]string
+	for _, address := range item.NatGatewayAddresses {
+		if aws.ToBool(address.IsPrimary) || len(item.NatGatewayAddresses) == 1 {
+			attrs = addString(attrs, "allocation_id", aws.ToString(address.AllocationId))
+			break
+		}
+	}
 	attrs = addString(attrs, "connectivity_type", string(item.ConnectivityType))
 	attrs = addString(attrs, "state", string(item.State))
 	res.Attributes = attrs

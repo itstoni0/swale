@@ -31,19 +31,40 @@ var publicMapping = Mapping{
 		},
 		"aws_subnet": {
 			Address: "aws_subnet.this",
-			Reason:  "The vpc module v6.9.0 creates aws_subnet.public, aws_subnet.private, aws_subnet.database, aws_subnet.redshift, aws_subnet.elasticache, aws_subnet.intra, and aws_subnet.outpost. Each resource uses count. There is no module for one subnet.",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:cidr_block", To: "cidr_block"},
+				{From: "attribute:availability_zone", To: "availability_zone"},
+				{From: "attribute:map_public_ip_on_launch", To: "map_public_ip_on_launch", Type: TypeBool, Convert: ConvertBool},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_subnet.public, aws_subnet.private, aws_subnet.database, aws_subnet.redshift, aws_subnet.elasticache, aws_subnet.intra, and aws_subnet.outpost. Each resource uses count. There is no module for one subnet.",
 		},
 		"aws_route_table": {
 			Address: "aws_route_table.this",
-			Reason:  "The vpc module v6.9.0 creates aws_route_table.public, aws_route_table.private, aws_route_table.database, aws_route_table.redshift, aws_route_table.elasticache, and aws_route_table.intra. Each resource uses count. There is no module for one route table.",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_route_table.public, aws_route_table.private, aws_route_table.database, aws_route_table.redshift, aws_route_table.elasticache, and aws_route_table.intra. Each resource uses count. There is no module for one route table.",
 		},
 		"aws_internet_gateway": {
 			Address: "aws_internet_gateway.this",
-			Reason:  "The vpc module v6.9.0 creates aws_internet_gateway.this[0] only as part of the network. There is no module for one internet gateway.",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_internet_gateway.this[0] only as part of the network. There is no module for one internet gateway.",
 		},
 		"aws_nat_gateway": {
 			Address: "aws_nat_gateway.this",
-			Reason:  "The vpc module v6.9.0 creates aws_nat_gateway.this with count. The count is not always one. There is no module for one NAT gateway.",
+			Inputs: []Input{
+				{From: "link:uses:aws_subnet", To: "subnet_id"},
+				{From: "attribute:allocation_id", To: "allocation_id"},
+				{From: "attribute:connectivity_type", To: "connectivity_type"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_nat_gateway.this with count. The count is not always one. There is no module for one NAT gateway.",
 		},
 		// aws_security_group.this uses count.
 		// The address is aws_security_group.this[0] when the module creates the group.
@@ -94,6 +115,7 @@ var publicMapping = Mapping{
 			Address: "aws_iam_role.this[0]",
 			Inputs: []Input{
 				{From: "id", To: "name", Type: TypeString},
+				{From: "index:attached_policy:arn", To: "policies", Type: TypeMap, Convert: ConvertIndexMap},
 				{From: "attribute:path", To: "path", Type: TypeString},
 				// The inventory value is one policy document.
 				// The module input is a list of policy documents.
@@ -158,7 +180,17 @@ var publicMapping = Mapping{
 		},
 		"aws_ecs_task_definition": {
 			Address: "aws_ecs_task_definition.this",
-			Reason:  "The ecs service module creates aws_ecs_task_definition.this[0] only together with a service. The container-definition module does not declare aws_ecs_task_definition. There is no module for one task definition.",
+			Inputs: []Input{
+				{From: "attribute:family", To: "family"},
+				{From: "attribute:container_definitions", To: "container_definitions"},
+				{From: "attribute:network_mode", To: "network_mode"},
+				{From: "attribute:cpu", To: "cpu"},
+				{From: "attribute:memory", To: "memory"},
+				{From: "attribute:execution_role_arn", To: "execution_role_arn"},
+				{From: "attribute:task_role_arn", To: "task_role_arn"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The ecs service module creates aws_ecs_task_definition.this[0] only together with a service. The container-definition module does not declare aws_ecs_task_definition. There is no module for one task definition.",
 		},
 		// aws_lb.this uses count.
 		// The address is aws_lb.this[0] when the module creates the load balancer.
@@ -183,11 +215,27 @@ var publicMapping = Mapping{
 		},
 		"aws_lb_listener": {
 			Address: "aws_lb_listener.this",
-			Reason:  "The alb module v10.5.1 creates aws_lb_listener.this with for_each. The key is chosen by the caller. There is no single address for one listener.",
+			Inputs: []Input{
+				{From: "attribute:load_balancer_arn", To: "load_balancer_arn"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:ssl_policy", To: "ssl_policy"},
+				{From: "attribute:certificate_arn", To: "certificate_arn"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_listener.this with for_each. The key is chosen by the caller. There is no single address for one listener.",
 		},
 		"aws_lb_target_group": {
 			Address: "aws_lb_target_group.this",
-			Reason:  "The alb module v10.5.1 creates aws_lb_target_group.this with for_each. The key is chosen by the caller. There is no single address for one target group.",
+			Inputs: []Input{
+				{From: "id", To: "name"},
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:target_type", To: "target_type"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_target_group.this with for_each. The key is chosen by the caller. There is no single address for one target group.",
 		},
 		// aws_db_instance.this uses count.
 		// The address is aws_db_instance.this[0] when the module creates the instance.

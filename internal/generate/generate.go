@@ -253,22 +253,16 @@ func writeOne(path, body string) error {
 		}
 		return fmt.Errorf("generate units: %w", err)
 	}
-	if _, err := f.WriteString(body); err != nil {
-		cerr := f.Close()
-		if cerr != nil {
-			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
-		}
-		return fmt.Errorf("generate units: %w", err)
+	_, err = f.WriteString(body)
+	if err == nil {
+		err = f.Sync()
 	}
-	if err := f.Sync(); err != nil {
-		cerr := f.Close()
-		if cerr != nil {
-			return fmt.Errorf("generate units: %w", errors.Join(err, cerr))
+	if err = errors.Join(err, f.Close()); err != nil {
+		removeErr := os.Remove(path)
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
 		}
-		return fmt.Errorf("generate units: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("generate units: %w", err)
+		return fmt.Errorf("generate units: %w", errors.Join(err, removeErr))
 	}
 	return nil
 }

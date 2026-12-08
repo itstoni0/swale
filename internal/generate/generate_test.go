@@ -32,7 +32,6 @@ func TestGoldenFiles(t *testing.T) {
 			name: "role",
 			inv:  roleInventory(),
 			unmapped: []string{
-				"attached_policy_1_arn",
 				"attached_policy_1_document",
 				"attached_policy_1_name",
 			},

@@ -326,6 +326,10 @@ func listenerResource(item elbv2types.Listener, parent inventory.Resource, accou
 	attrs = addInt32(attrs, "port", item.Port)
 	attrs = addString(attrs, "protocol", strings.TrimSpace(string(item.Protocol)))
 	attrs = addString(attrs, "ssl_policy", strings.TrimSpace(aws.ToString(item.SslPolicy)))
+	attrs = addString(attrs, "load_balancer_arn", aws.ToString(item.LoadBalancerArn))
+	if len(item.Certificates) > 0 {
+		attrs = addString(attrs, "certificate_arn", aws.ToString(item.Certificates[0].CertificateArn))
+	}
 	if parent.ID != "" {
 		attrs = addString(attrs, "load_balancer", parent.ID)
 		links := appendLink(nil, network.RelationMemberOf, TypeLoadBalancer, parent.ID)
