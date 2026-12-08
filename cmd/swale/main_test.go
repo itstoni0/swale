@@ -12,9 +12,17 @@ import (
 
 	"github.com/itstoni0/swale/internal/awsread"
 	"github.com/itstoni0/swale/internal/inventory"
-	"github.com/itstoni0/swale/internal/startup"
+	"github.com/itstoni0/swale/internal/scan"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// seedStore writes one empty inventory store under dir.
+func seedStore(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := inventory.Open(filepath.Join(dir, storeDir)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestCLI(t *testing.T) {
 	ctx := t.Context()
@@ -24,14 +32,27 @@ func TestCLI(t *testing.T) {
 			t.Fatal(args)
 		}
 	}
-	file := filepath.Join(dir, "inventory.json")
-	if err := os.WriteFile(file, []byte("invalid"), 0600); err != nil {
+	err := run(ctx, []string{"report", "-dir", dir}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "run swale discover first") {
+		t.Fatalf("report without a store = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, storeDir), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
 	if run(ctx, []string{"report", "-dir", dir}, io.Discard) == nil {
-		t.Fatal("accepted invalid JSON")
+		t.Fatal("accepted a file as the store")
 	}
-	if err := os.WriteFile(file, []byte(`{"resources":[]}`), 0600); err != nil {
+	if err := os.Remove(filepath.Join(dir, storeDir)); err != nil {
+		t.Fatal(err)
+	}
+	seedStore(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, storeDir, "bad.jsonl"), []byte("invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if run(ctx, []string{"report", "-dir", dir}, io.Discard) == nil {
+		t.Fatal("accepted a corrupt store")
+	}
+	if err := os.Remove(filepath.Join(dir, storeDir, "bad.jsonl")); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
@@ -61,12 +82,24 @@ func TestCLI(t *testing.T) {
 	defer func() { os.Stdin = old; closed.Close() }()
 	_ = run(ctx, []string{"mcp", "-dir", dir}, io.Discard)
 }
+
+// failWriter fails each write.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestCLIReportsEncodeError(t *testing.T) {
+	dir := t.TempDir()
+	seedStore(t, dir)
+	if err := run(t.Context(), []string{"report", "-dir", dir}, failWriter{}); err == nil || !strings.Contains(err.Error(), "write failed") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestMCPTools(t *testing.T) {
 	ctx := t.Context()
 	w := workspace{dir: t.TempDir()}
-	if err := os.WriteFile(filepath.Join(w.dir, "inventory.json"), []byte(`{"resources":[]}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedStore(t, w.dir)
 	a, b := mcp.NewInMemoryTransports()
 	server, err := w.server().Connect(ctx, a, nil)
 	if err != nil {
@@ -89,68 +122,144 @@ func TestMCPTools(t *testing.T) {
 		}
 	}
 }
-func TestDiscovery(t *testing.T) {
-	ctx := t.Context()
-	repo := t.TempDir()
-	dir := t.TempDir()
-	w := workspace{dir: dir, repo: repo}
-	orig, enc := discoverers, encodeInventory
-	defer func() { discoverers, encodeInventory = orig, enc }()
-	for _, k := range []string{"AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_DEFAULT_PROFILE"} {
+
+// offlineAWS makes the AWS SDK load a fixed Region and fake credentials with no network access.
+func offlineAWS(t *testing.T) {
+	t.Helper()
+	for _, k := range []string{"AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_DEFAULT_REGION", "AWS_SESSION_TOKEN"} {
 		t.Setenv(k, "")
 	}
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 	t.Setenv("AWS_CONFIG_FILE", os.DevNull)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-	if _, err := w.run(ctx, "discover"); err == nil {
-		t.Fatal("accepted missing region")
-	}
-	t.Setenv("AWS_REGION", "us-east-1")
-	failure := errors.New("fixture error")
-	discoverers = func() []startup.Discoverer {
-		return []startup.Discoverer{func(context.Context, *awsread.Session) ([]inventory.Resource, error) { return nil, failure }}
-	}
-	if _, err := w.run(ctx, "discover"); !errors.Is(err, failure) {
-		t.Fatal(err)
-	}
-	discoverers = func() []startup.Discoverer {
-		return []startup.Discoverer{func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
-			return []inventory.Resource{{Type: "aws_subnet", ID: "subnet"}}, nil
-		}}
-	}
-	badRepo := workspace{dir: dir, repo: filepath.Join(dir, "missing")}
-	if _, err := badRepo.run(ctx, "discover"); err == nil {
-		t.Fatal("accepted missing repository")
-	}
+}
+
+// fakeTerragrunt puts a terragrunt script on PATH that finds no unit.
+func fakeTerragrunt(t *testing.T, repo string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(repo, "terragrunt"), []byte("#!/bin/sh\necho '[]'\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", repo+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if _, err := w.run(ctx, "discover"); err != nil {
+}
+
+func subnets(ids ...string) func() []scan.Source {
+	return func() []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+			out := []inventory.Resource{}
+			for _, id := range ids {
+				out = append(out, inventory.Resource{Type: "aws_subnet", ID: id, Account: "000000000000", Region: "us-east-1", Managed: inventory.StatusUnknown})
+			}
+			return out, nil
+		}}}
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	ctx := t.Context()
+	repo, dir := t.TempDir(), t.TempDir()
+	w := workspace{dir: dir, repo: repo}
+	origSources, origCaller := sources, callerOf
+	defer func() { sources, callerOf = origSources, origCaller }()
+	offlineAWS(t)
+
+	t.Setenv("AWS_REGION", "")
+	if _, err := w.run(ctx, "discover"); err == nil {
+		t.Fatal("accepted missing region")
+	}
+	t.Setenv("AWS_REGION", "us-east-1")
+
+	// The real caller lookup fails fast against a closed local port.
+	t.Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	if _, err := w.run(ctx, "discover"); err == nil {
+		t.Fatal("accepted a failed caller lookup")
+	}
+	callerOf = func(context.Context, *awsread.Session) (awsread.Caller, error) {
+		return awsread.Caller{AccountID: "000000000000", Region: "us-east-1"}, nil
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dir, "inventory.json")
-	if _, err := (workspace{dir: file, repo: repo}).run(ctx, "discover"); err == nil {
-		t.Fatal("accepted output file")
+	if _, err := (workspace{dir: filepath.Join(dir, "file"), repo: repo}).run(ctx, "discover"); err == nil {
+		t.Fatal("accepted a file as the output directory")
 	}
-	if os.Geteuid() != 0 {
-		if err := os.Chmod(dir, 0500); err != nil {
-			t.Fatal(err)
-		}
-		_, err := w.run(ctx, "discover")
-		if e := os.Chmod(dir, 0700); e != nil {
-			t.Fatal(e)
-		}
-		if err == nil {
-			t.Fatal("wrote to read-only output")
-		}
-	}
-	encodeInventory = func(io.Writer, inventory.Inventory) error { return failure }
-	if _, err := w.run(ctx, "discover"); !errors.Is(err, failure) {
+	if err := os.MkdirAll(filepath.Join(dir, "blocked"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	old, err := os.ReadFile(file)
-	if err != nil || !strings.Contains(string(old), "subnet") {
-		t.Fatal("lost prior inventory")
+	if err := os.WriteFile(filepath.Join(dir, "blocked", storeDir), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (workspace{dir: filepath.Join(dir, "blocked"), repo: repo}).run(ctx, "discover"); err == nil {
+		t.Fatal("accepted a file as the store")
+	}
+
+	sources = func() []scan.Source { return []scan.Source{{Name: "broken"}} }
+	if _, err := w.run(ctx, "discover"); !errors.Is(err, scan.ErrNilDiscoverer) {
+		t.Fatalf("invalid source error = %v", err)
+	}
+
+	sources = subnets("subnet-1", "subnet-2")
+	badRepo := workspace{dir: dir, repo: filepath.Join(dir, "missing")}
+	if _, err := badRepo.run(ctx, "discover"); err == nil {
+		t.Fatal("accepted missing repository")
+	}
+	if _, err := os.Stat(filepath.Join(dir, storeDir)); err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	if inv, err := current(ctx, filepath.Join(dir, storeDir)); err != nil || len(inv.Resources) != 0 {
+		t.Fatalf("a failed managed check wrote %v, %v", inv, err)
+	}
+
+	fakeTerragrunt(t, repo)
+	var out bytes.Buffer
+	if err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"source":"startup-discovery"`) || !strings.Contains(out.String(), "aws_subnet/subnet-2") {
+		t.Fatalf("first summary = %s", out.String())
+	}
+
+	sources = subnets("subnet-1")
+	out.Reset()
+	if err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"removed":["aws_subnet/subnet-2"]`) || !strings.Contains(out.String(), `"source":"poll"`) {
+		t.Fatalf("second summary = %s", out.String())
+	}
+	inv, err := current(ctx, filepath.Join(dir, storeDir))
+	if err != nil || len(inv.Resources) != 1 || inv.Resources[0].ID != "subnet-1" {
+		t.Fatalf("current = %v, %v", inv, err)
+	}
+	res, err := w.run(ctx, "generate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "units")); err != nil {
+		t.Fatalf("generate wrote no units: %v, %v", res, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "units", "subnet-subnet-2")); !os.IsNotExist(err) {
+		t.Fatalf("generate wrote a unit for a removed resource: %v", err)
+	}
+
+	// A failed source still prints the summary and exits with an error.
+	failure := errors.New("fixture error")
+	sources = func() []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+			return nil, failure
+		}}}
+	}
+	out.Reset()
+	err = run(ctx, []string{"discover", "-dir", dir, "-repo", repo}, &out)
+	if !errors.Is(err, failure) || !strings.Contains(out.String(), `"failed":["network"]`) {
+		t.Fatalf("failed source = %v, %s", err, out.String())
+	}
+	if inv, err := current(ctx, filepath.Join(dir, storeDir)); err != nil || len(inv.Resources) != 1 {
+		t.Fatalf("a failed source removed resources: %v, %v", inv, err)
 	}
 }

@@ -1,0 +1,311 @@
+// Package scan reads the supported AWS resources and writes them to the inventory store.
+// One scan runs each source through a read-only session.
+// One scan marks the managed status of each resource once.
+// One scan records a removal for each stored resource that discovery no longer finds.
+// A scan makes no AWS write call.
+package scan
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/itstoni0/swale/internal/awsread"
+	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/discover/ecs"
+	"github.com/itstoni0/swale/internal/discover/iam"
+	"github.com/itstoni0/swale/internal/discover/network"
+	"github.com/itstoni0/swale/internal/discover/rds"
+	"github.com/itstoni0/swale/internal/discover/s3"
+	"github.com/itstoni0/swale/internal/inventory"
+)
+
+const (
+	// Author is the author on each scan write.
+	Author = "swale"
+
+	// ReasonStartup is the reason on each write of the first scan of a store.
+	ReasonStartup = "startup discovery"
+
+	// ReasonPoll is the reason on each write of a later scan.
+	ReasonPoll = "scheduled discovery"
+
+	// ReasonRemoved is the reason on each removal.
+	ReasonRemoved = "discovery did not find the resource"
+)
+
+// These errors tell why Run refused the call.
+var (
+	ErrNilContext     = errors.New("context is nil")
+	ErrNilSession     = errors.New("session is nil")
+	ErrNilStore       = errors.New("store is nil")
+	ErrNilMarker      = errors.New("marker is nil")
+	ErrNilDiscoverer  = errors.New("discoverer is nil")
+	ErrEmptyScope     = errors.New("scope account or Region is empty")
+	ErrNoTypes        = errors.New("source owns no resource type")
+	ErrDuplicateType  = errors.New("two sources own the same resource type")
+	ErrUnexpectedType = errors.New("source returned a resource type that it does not own")
+	ErrOutOfScope     = errors.New("source returned a resource outside the scan scope")
+)
+
+// Discoverer reads resources through the read-only session.
+type Discoverer func(context.Context, *awsread.Session) ([]inventory.Resource, error)
+
+// Source is one discoverer and the resource types that it owns.
+// A scan records a removal only for a type that a source owns.
+// A scan records that removal only when the source completed without an error.
+type Source struct {
+	Name  string
+	Types []string
+	Read  Discoverer
+}
+
+// Marker sets the managed status of each resource.
+// A Marker returns a new inventory and leaves its input unchanged.
+type Marker func(context.Context, inventory.Inventory) (inventory.Inventory, error)
+
+// Scope is the AWS account and the Region that one scan reads.
+// A scan records a removal only for a stored resource in this scope.
+type Scope struct {
+	Account string
+	Region  string
+}
+
+// Request is the input of one scan.
+// A zero Time makes Run use the current time in UTC for each write.
+type Request struct {
+	Session *awsread.Session
+	Store   inventory.Store
+	Sources []Source
+	Mark    Marker
+	Scope   Scope
+	Time    time.Time
+}
+
+// Summary is the result of one scan.
+// Source is startup-discovery when the store had no present resource before the scan.
+// Source is poll for each later scan.
+// Counts holds the number of present resources for each type that a source read.
+// Added, Changed, and Removed hold stable resource IDs in order.
+// Failed holds the names of the sources that returned an error.
+type Summary struct {
+	Source    string         `json:"source"`
+	Time      time.Time      `json:"time"`
+	Counts    map[string]int `json:"counts"`
+	Added     []string       `json:"added"`
+	Changed   []string       `json:"changed"`
+	Removed   []string       `json:"removed"`
+	Unchanged int            `json:"unchanged"`
+	Failed    []string       `json:"failed"`
+}
+
+// AsDiscoverer adapts a discovery function that returns an inventory.
+func AsDiscoverer(discover func(context.Context, *awsread.Session) (inventory.Inventory, error)) Discoverer {
+	return func(ctx context.Context, session *awsread.Session) ([]inventory.Resource, error) {
+		if discover == nil {
+			return nil, ErrNilDiscoverer
+		}
+		inv, err := discover(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		return inv.Resources, nil
+	}
+}
+
+// DefaultSources returns the sources that each scan runs.
+// Add one entry to this list to register a source.
+func DefaultSources() []Source {
+	return []Source{
+		{Name: "network", Read: AsDiscoverer(network.Discover), Types: []string{
+			network.TypeVPC, network.TypeSubnet, network.TypeRouteTable,
+			network.TypeInternetGateway, network.TypeNATGateway, network.TypeSecurityGroup,
+		}},
+		{Name: "s3", Read: AsDiscoverer(s3.Discover), Types: []string{s3.TypeBucket}},
+		{Name: "iam", Read: AsDiscoverer(iam.Discover), Types: []string{iam.TypeRole}},
+		{Name: "ecs", Read: ecs.Discover, Types: []string{ecs.TypeCluster, ecs.TypeService, ecs.TypeTaskDefinition}},
+		{Name: "alb", Read: alb.Discover, Types: []string{alb.TypeLoadBalancer, alb.TypeListener, alb.TypeTargetGroup}},
+		{Name: "rds", Read: rds.Discover, Types: []string{rds.TypeDBInstance, rds.TypeDBSubnetGroup}},
+	}
+}
+
+// Run does one scan.
+// Run reads each source, marks the managed status once, and then writes to the store.
+// A failed source does not stop the other sources, and Run records no removal for its types.
+// When Mark fails, Run writes nothing.
+// Run returns the summary and a joined error.
+func Run(ctx context.Context, req Request) (Summary, error) {
+	if err := ready(ctx, req); err != nil {
+		return Summary{}, fmt.Errorf("scan: %w", err)
+	}
+	when := req.Time
+	if when.IsZero() {
+		when = time.Now()
+	}
+	summary := Summary{
+		Time:    when.UTC(),
+		Counts:  map[string]int{},
+		Added:   []string{},
+		Changed: []string{},
+		Removed: []string{},
+		Failed:  []string{},
+	}
+	before, err := inventory.Current(ctx, req.Store)
+	if err != nil {
+		return Summary{}, fmt.Errorf("scan: %w", err)
+	}
+	summary.Source = inventory.SourcePoll
+	reason := ReasonPoll
+	if len(before) == 0 {
+		summary.Source, reason = inventory.SourceStartupDiscovery, ReasonStartup
+	}
+
+	found, complete, errs := read(ctx, req, &summary)
+	if err := ctx.Err(); err != nil {
+		return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
+	}
+	marked, err := req.Mark(ctx, inventory.Inventory{Resources: found})
+	if err != nil {
+		return summary, fmt.Errorf("scan: mark managed status: %w", errors.Join(append(errs, err)...))
+	}
+
+	present := make(map[string]bool, len(before))
+	for _, rec := range before {
+		present[rec.ID] = true
+	}
+	seen := map[string]bool{}
+	for _, res := range marked.Resources {
+		if err := ctx.Err(); err != nil {
+			return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
+		}
+		id, err := inventory.ResourceID(res)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("scan: %w", err))
+			continue
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		summary.Counts[res.Type]++
+		_, added, err := req.Store.Put(ctx, inventory.Change{
+			Resource: res, Author: Author, Reason: reason, Source: summary.Source, Time: summary.Time,
+		})
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("scan: put %s: %w", id, err))
+		case !added:
+			summary.Unchanged++
+		case present[id]:
+			summary.Changed = append(summary.Changed, id)
+		default:
+			summary.Added = append(summary.Added, id)
+		}
+	}
+
+	for _, rec := range before {
+		if err := ctx.Err(); err != nil {
+			return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
+		}
+		if seen[rec.ID] || !complete[rec.Resource.Type] || !inScope(rec.Resource, req.Scope) {
+			continue
+		}
+		_, added, err := req.Store.Remove(ctx, inventory.Removal{
+			ID: rec.ID, Author: Author, Reason: ReasonRemoved, Source: summary.Source, Time: summary.Time,
+		})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("scan: remove %s: %w", rec.ID, err))
+			continue
+		}
+		if added {
+			summary.Removed = append(summary.Removed, rec.ID)
+		}
+	}
+	slices.Sort(summary.Added)
+	slices.Sort(summary.Changed)
+	slices.Sort(summary.Removed)
+	return summary, errors.Join(errs...)
+}
+
+// read runs each source.
+// read returns the resources, the types of each source that completed, and the source errors.
+func read(ctx context.Context, req Request, summary *Summary) ([]inventory.Resource, map[string]bool, []error) {
+	var found []inventory.Resource
+	var errs []error
+	complete := map[string]bool{}
+	for _, src := range req.Sources {
+		if ctx.Err() != nil {
+			break
+		}
+		resources, err := src.Read(ctx, req.Session)
+		if err == nil {
+			err = owned(src, resources, req.Scope)
+		}
+		if err != nil {
+			summary.Failed = append(summary.Failed, src.Name)
+			errs = append(errs, fmt.Errorf("scan: source %s: %w", src.Name, err))
+			continue
+		}
+		for _, typ := range src.Types {
+			complete[typ] = true
+		}
+		found = append(found, resources...)
+	}
+	return found, complete, errs
+}
+
+// owned checks that each resource has a type that src owns and is in scope.
+func owned(src Source, resources []inventory.Resource, scope Scope) error {
+	for _, res := range resources {
+		if !slices.Contains(src.Types, res.Type) {
+			return fmt.Errorf("%w: %s", ErrUnexpectedType, res.Type)
+		}
+		if !inScope(res, scope) {
+			return fmt.Errorf("%w: %s/%s in %s %s", ErrOutOfScope, res.Type, res.ID, res.Account, res.Region)
+		}
+	}
+	return nil
+}
+
+// inScope reports whether res is in the account and the Region of scope.
+func inScope(res inventory.Resource, scope Scope) bool {
+	return res.Account == scope.Account && res.Region == scope.Region
+}
+
+// ready checks the arguments for Run.
+func ready(ctx context.Context, req Request) error {
+	if ctx == nil {
+		return ErrNilContext
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch {
+	case req.Session == nil:
+		return ErrNilSession
+	case req.Store == nil:
+		return ErrNilStore
+	case req.Mark == nil:
+		return ErrNilMarker
+	case req.Scope.Account == "" || req.Scope.Region == "":
+		return ErrEmptyScope
+	}
+	types := map[string]bool{}
+	for i, src := range req.Sources {
+		if src.Read == nil {
+			return fmt.Errorf("source %d %q: %w", i+1, src.Name, ErrNilDiscoverer)
+		}
+		if len(src.Types) == 0 {
+			return fmt.Errorf("source %d %q: %w", i+1, src.Name, ErrNoTypes)
+		}
+		for _, typ := range src.Types {
+			if types[typ] {
+				return fmt.Errorf("source %d %q: %w: %s", i+1, src.Name, ErrDuplicateType, typ)
+			}
+			types[typ] = true
+		}
+	}
+	return nil
+}

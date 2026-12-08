@@ -29,6 +29,13 @@ swale report -dir "$work"
 swale generate -dir "$work"
 ```
 
+`swale discover` writes the resources to a versioned inventory store in the `inventory` directory of the output directory.
+Each later `swale discover` appends a version only for a resource that changed.
+When discovery no longer finds a resource, Swale appends a removal version and keeps the older versions.
+Swale records a removal only for the account and the Region of the scan, and only for a resource type whose discovery completed without an error.
+The command prints a JSON summary of the resources that were added, changed, and removed.
+`swale report` and `swale generate` read the current resources from the store.
+
 For an MCP client, set the command to `swale` and the arguments to
 `mcp -repo /path/to/terragrunt/repo -dir /path/to/private/output`.
 The stdio server exposes the same discover, report, and generate operations.

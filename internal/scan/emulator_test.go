@@ -1,11 +1,12 @@
 //go:build emulator
 
-package startup_test
+package scan_test
 
 import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,24 +21,24 @@ import (
 	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/s3"
 	"github.com/itstoni0/swale/internal/inventory"
-	"github.com/itstoni0/swale/internal/startup"
+	"github.com/itstoni0/swale/internal/scan"
 )
 
-// TestEmulatorLoadsInventory creates one VPC, one bucket, and one role.
-// The setup writes those resources with the raw client.
-// Load then reads through the awsread session.
-// The second Load makes zero new versions.
-func TestEmulatorLoadsInventory(t *testing.T) {
+// TestEmulatorScansInventory creates one VPC, one bucket, and one role with the raw client.
+// The first scan reads them through the awsread session.
+// The second scan makes zero new versions.
+// The test then deletes the VPC, and the third scan records one removal for it.
+func TestEmulatorScansInventory(t *testing.T) {
 	requireEmulatorEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 
 	cfg := loadConfig(t)
 	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
 	octet := 20 + int(time.Now().UnixNano()%200)
 	cidr := fmt.Sprintf("10.%d.0.0/16", octet)
-	bucketName := "swale-startup-" + suffix
-	roleName := "swale-startup-" + suffix
+	bucketName := "swale-scan-" + suffix
+	roleName := "swale-scan-" + suffix
 	trust := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}`
 
 	rawEC2 := ec2.NewFromConfig(cfg)
@@ -54,66 +55,73 @@ func TestEmulatorLoadsInventory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: unexpected error: %v", err)
 	}
+	caller, err := session.Caller(ctx)
+	if err != nil {
+		t.Fatalf("Caller: unexpected error: %v", err)
+	}
 	store, err := inventory.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("Open store: unexpected error: %v", err)
 	}
+	req := scan.Request{
+		Session: session,
+		Store:   store,
+		Sources: scan.DefaultSources(),
+		Mark:    func(_ context.Context, inv inventory.Inventory) (inventory.Inventory, error) { return inv, nil },
+		Scope:   scan.Scope{Account: caller.AccountID, Region: caller.Region},
+	}
 
-	first, err := startup.Load(ctx, session, store, startup.DefaultDiscoverers())
+	first, err := scan.Run(ctx, req)
 	if err != nil {
-		t.Fatalf("Load: unexpected error: %v", err)
+		t.Fatalf("first scan: unexpected error: %v", err)
 	}
-	if first.NewVersions < 3 {
-		t.Fatalf("new versions %d, want at least 3", first.NewVersions)
+	if first.Source != inventory.SourceStartupDiscovery || len(first.Added) < 3 {
+		t.Fatalf("first scan = %+v", first)
 	}
-	if first.CountByType[network.TypeVPC] < 1 {
-		t.Fatalf("VPC count %d", first.CountByType[network.TypeVPC])
-	}
-	if first.CountByType[s3.TypeBucket] < 1 {
-		t.Fatalf("bucket count %d", first.CountByType[s3.TypeBucket])
-	}
-	if first.CountByType[discoveriam.TypeRole] < 1 {
-		t.Fatalf("role count %d", first.CountByType[discoveriam.TypeRole])
+	for _, typ := range []string{network.TypeVPC, s3.TypeBucket, discoveriam.TypeRole} {
+		if first.Counts[typ] < 1 {
+			t.Fatalf("%s count %d", typ, first.Counts[typ])
+		}
 	}
 
-	created := []inventory.Resource{
-		{Type: network.TypeVPC, ID: vpcID},
-		{Type: s3.TypeBucket, ID: bucketName},
-		{Type: discoveriam.TypeRole, ID: roleName},
-	}
+	vpc := inventory.Resource{Type: network.TypeVPC, ID: vpcID}
+	created := []inventory.Resource{vpc, {Type: s3.TypeBucket, ID: bucketName}, {Type: discoveriam.TypeRole, ID: roleName}}
 	for _, res := range created {
 		rec := mustGet(t, ctx, store, res)
-		if rec.Version.Number != 1 {
-			t.Fatalf("%s version %d, want 1", res.ID, rec.Version.Number)
-		}
-		if rec.Version.Author != startup.Author || rec.Version.Reason != startup.Reason {
-			t.Fatalf("%s author %q reason %q", res.ID, rec.Version.Author, rec.Version.Reason)
-		}
-		if rec.Version.Source != inventory.SourceStartupDiscovery {
-			t.Fatalf("%s source %q", res.ID, rec.Version.Source)
+		if rec.Version.Number != 1 || rec.Version.Author != scan.Author || rec.Version.Reason != scan.ReasonStartup {
+			t.Fatalf("%s version %+v", res.ID, rec.Version)
 		}
 		if rec.Resource.Account != "000000000000" {
 			t.Fatalf("%s account %q", res.ID, rec.Resource.Account)
 		}
 	}
 
-	second, err := startup.Load(ctx, session, store, startup.DefaultDiscoverers())
+	second, err := scan.Run(ctx, req)
 	if err != nil {
-		t.Fatalf("second Load: unexpected error: %v", err)
+		t.Fatalf("second scan: unexpected error: %v", err)
 	}
-	if second.NewVersions != 0 {
-		t.Fatalf("second new versions %d, want 0", second.NewVersions)
+	if second.Source != inventory.SourcePoll || len(second.Added)+len(second.Changed)+len(second.Removed) != 0 {
+		t.Fatalf("second scan = %+v", second)
 	}
-	if second.Unchanged < 3 {
-		t.Fatalf("second unchanged %d, want at least 3", second.Unchanged)
+
+	if _, err := rawEC2.DeleteVpc(ctx, &ec2.DeleteVpcInput{VpcId: aws.String(vpcID)}); err != nil {
+		t.Fatalf("delete vpc: %v", err)
 	}
-	for _, res := range created {
-		history, err := store.History(ctx, mustID(t, res))
-		if err != nil {
-			t.Fatalf("History %s: unexpected error: %v", res.ID, err)
-		}
-		if len(history) != 1 {
-			t.Fatalf("%s history length %d, want 1", res.ID, len(history))
+	third, err := scan.Run(ctx, req)
+	if err != nil {
+		t.Fatalf("third scan: unexpected error: %v", err)
+	}
+	vpcKey := mustID(t, vpc)
+	if !slices.Contains(third.Removed, vpcKey) {
+		t.Fatalf("third scan removed %v, want %s", third.Removed, vpcKey)
+	}
+	rec := mustGet(t, ctx, store, vpc)
+	if !rec.Removed || rec.Version.Number != 2 || rec.Version.Reason != scan.ReasonRemoved {
+		t.Fatalf("vpc record %+v", rec)
+	}
+	for _, res := range created[1:] {
+		if got := mustGet(t, ctx, store, res); got.Removed || got.Version.Number != 1 {
+			t.Fatalf("%s record %+v", res.ID, got)
 		}
 	}
 }
@@ -183,4 +191,25 @@ func createRole(t *testing.T, ctx context.Context, client *iam.Client, name, tru
 	}); err != nil {
 		t.Fatalf("create role: %v", err)
 	}
+}
+
+func mustGet(t *testing.T, ctx context.Context, store inventory.Store, res inventory.Resource) inventory.Record {
+	t.Helper()
+	rec, err := store.Get(ctx, mustID(t, res))
+	if err != nil {
+		t.Fatalf("Get %s: unexpected error: %v", res.ID, err)
+	}
+	if rec.Resource.ID != res.ID || rec.Resource.Type != res.Type {
+		t.Fatalf("record %#v", rec.Resource)
+	}
+	return rec
+}
+
+func mustID(t *testing.T, res inventory.Resource) string {
+	t.Helper()
+	id, err := inventory.ResourceID(res)
+	if err != nil {
+		t.Fatalf("ResourceID: unexpected error: %v", err)
+	}
+	return id
 }

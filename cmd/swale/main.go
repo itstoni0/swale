@@ -18,54 +18,27 @@ import (
 	"github.com/itstoni0/swale/internal/inventory"
 	"github.com/itstoni0/swale/internal/managed"
 	"github.com/itstoni0/swale/internal/report"
-	"github.com/itstoni0/swale/internal/startup"
+	"github.com/itstoni0/swale/internal/scan"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type workspace struct{ dir, repo string }
 
-var discoverers = startup.DefaultDiscoverers
-var encodeInventory = inventory.Encode
+// storeDir is the inventory store directory under the output directory.
+const storeDir = "inventory"
+
+var sources = scan.DefaultSources
+var callerOf = func(ctx context.Context, session *awsread.Session) (awsread.Caller, error) {
+	return session.Caller(ctx)
+}
 var exitProcess = os.Exit
 
 func (w workspace) run(ctx context.Context, op string) (any, error) {
-	file := filepath.Join(w.dir, "inventory.json")
+	path := filepath.Join(w.dir, storeDir)
 	if op == "discover" {
-		session, err := awsread.Open(ctx, awsread.Settings{})
-		if err != nil {
-			return nil, err
-		}
-		inv := inventory.Inventory{}
-		for _, read := range discoverers() {
-			resources, err := read(ctx, session)
-			if err != nil {
-				return nil, err
-			}
-			inv.Resources = append(inv.Resources, resources...)
-		}
-		inv, err = managed.Mark(ctx, managed.ExecRunner{}, w.repo, inv)
-		if err != nil {
-			return nil, err
-		}
-		if err = os.MkdirAll(w.dir, 0700); err != nil {
-			return nil, err
-		}
-		f, err := os.CreateTemp(w.dir, ".inventory-*")
-		if err != nil {
-			return nil, err
-		}
-		defer os.Remove(f.Name())
-		if err = errors.Join(encodeInventory(f, inv), f.Close()); err != nil {
-			return nil, err
-		}
-		return map[string]int{"resources": len(inv.Resources)}, os.Rename(f.Name(), file)
+		return w.discover(ctx, path)
 	}
-	f, err := os.Open(file)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	inv, err := inventory.Decode(f)
+	inv, err := current(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -79,9 +52,60 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 	return nil, fmt.Errorf("unknown operation %q", op)
 }
 
+// discover runs one scan into the store at path.
+// discover returns the scan summary also when a source fails.
+func (w workspace) discover(ctx context.Context, path string) (any, error) {
+	session, err := awsread.Open(ctx, awsread.Settings{})
+	if err != nil {
+		return nil, err
+	}
+	caller, err := callerOf(ctx, session)
+	if err != nil {
+		return nil, err
+	}
+	store, err := inventory.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	summary, err := scan.Run(ctx, scan.Request{
+		Session: session,
+		Store:   store,
+		Sources: sources(),
+		Mark: func(ctx context.Context, inv inventory.Inventory) (inventory.Inventory, error) {
+			return managed.Mark(ctx, managed.ExecRunner{}, w.repo, inv)
+		},
+		Scope: scan.Scope{Account: caller.AccountID, Region: caller.Region},
+	})
+	if summary.Source == "" {
+		return nil, err
+	}
+	return summary, err
+}
+
+// current reads the present resources from the store at path.
+// current does not create a store.
+func current(ctx context.Context, path string) (inventory.Inventory, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return inventory.Inventory{}, fmt.Errorf("no inventory store at %s: run swale discover first", path)
+	}
+	store, err := inventory.Open(path)
+	if err != nil {
+		return inventory.Inventory{}, err
+	}
+	recs, err := inventory.Current(ctx, store)
+	if err != nil {
+		return inventory.Inventory{}, err
+	}
+	inv := inventory.Inventory{Resources: make([]inventory.Resource, 0, len(recs))}
+	for _, rec := range recs {
+		inv.Resources = append(inv.Resources, rec.Resource)
+	}
+	return inv, nil
+}
+
 func (w workspace) server() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "swale", Version: "0.1.0"}, nil)
-	for _, tool := range []struct{ name, description string }{{"discover", "Discover AWS resources and check their managed status."}, {"report", "Grade the saved inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
+	for _, tool := range []struct{ name, description string }{{"discover", "Scan AWS resources into the versioned inventory store and record removals."}, {"report", "Grade the current inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
 		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Description: tool.description}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			result, err := w.run(ctx, tool.name)
 			return nil, result, err
@@ -115,10 +139,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return w.server().Run(ctx, &mcp.StdioTransport{})
 	}
 	result, err := w.run(ctx, op)
-	if err != nil {
-		return err
+	if result != nil {
+		if encErr := json.NewEncoder(out).Encode(result); encErr != nil {
+			return errors.Join(err, encErr)
+		}
 	}
-	return json.NewEncoder(out).Encode(result)
+	return err
 }
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
