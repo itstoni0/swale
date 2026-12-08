@@ -1460,3 +1460,20 @@ func assertNoSecretText(t *testing.T, dir string) {
 		t.Fatalf("output contains the redacted marker\n%s", text)
 	}
 }
+
+func TestImportedUnits(t *testing.T) {
+	f, err := os.Open("testdata/imports/inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	inv, err := inventory.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := generate.Write(dir, inv, catalog.Public()); err != nil {
+		t.Fatal(err)
+	}
+	compareGolden(t, dir, "testdata/golden/imports")
+}

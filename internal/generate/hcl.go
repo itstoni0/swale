@@ -32,9 +32,9 @@ type attrValue struct {
 
 var hclIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func unitFile(entry catalog.Entry, id string, inputs []attrValue) string {
+func unitFile(entry catalog.Entry, id string, inputs []attrValue, blocksInResource ...string) string {
 	if entry.Source == "" {
-		block := generateBlock("resource", "main.tf", rawBody(entry.Address, id, inputs))
+		block := generateBlock("resource", "main.tf", rawBody(entry.Address, id, inputs, blocksInResource))
 		return renderFile([]string{
 			"Generated unit.",
 			"The catalog has no module for this type.",
@@ -103,7 +103,7 @@ func importBody(address, id string) string {
 	return "import {\n" + formatAttrs(attrs, 2) + "}"
 }
 
-func rawBody(address, id string, inputs []attrValue) string {
+func rawBody(address, id string, inputs []attrValue, blocks []string) string {
 	base := address
 	if index := strings.Index(base, "["); index >= 0 {
 		base = base[:index]
@@ -111,7 +111,7 @@ func rawBody(address, id string, inputs []attrValue) string {
 	typ, name, _ := strings.Cut(base, ".")
 	// Join keeps the resource keyword out of a single quoted string.
 	// The repository check rejects that quoted form outside generated files.
-	resource := strings.Join([]string{"resource", quoteHCL(typ), quoteHCL(name)}, " ") + " {\n" + formatAttrs(inputs, 2) + "}"
+	resource := strings.Join([]string{"resource", quoteHCL(typ), quoteHCL(name)}, " ") + " {\n" + formatAttrs(inputs, 2) + strings.Join(blocks, "") + "}"
 	return resource + "\n\n" + importBody(address, id)
 }
 

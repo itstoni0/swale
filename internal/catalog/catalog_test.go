@@ -1100,6 +1100,7 @@ func publicEntries() map[string]catalog.Entry {
 			Address: "aws_ecs_service.this[0]",
 			Inputs: []catalog.Input{
 				{From: "id", To: "name", Type: catalog.TypeString, Convert: catalog.ConvertECSName},
+				{From: "attribute:load_balancer_bindings", To: "load_balancer", Type: catalog.TypeMap, Convert: catalog.ConvertBindings},
 				{From: "attribute:launch_type", To: "launch_type", Type: catalog.TypeString},
 				{From: "attribute:desired_count", To: "desired_count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
 				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled},

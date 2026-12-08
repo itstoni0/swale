@@ -153,7 +153,14 @@ func plan(selected []inventory.Resource, mapping catalog.Mapping) ([]planned, Re
 			unitNames = append(unitNames, unit)
 			rel := unitRel(stack, unit)
 			report.Units = append(report.Units, rel)
-			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs)})
+			var blocks []string
+			if res.Type == alb.TypeListener && entry.Source == "" {
+				blocks, err = listenerBlocks(res)
+				if err != nil {
+					return nil, Report{}, err
+				}
+			}
+			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs, blocks...)})
 		}
 		if stack != "" {
 			slices.Sort(unitNames)

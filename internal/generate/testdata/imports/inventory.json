@@ -1,0 +1,108 @@
+{
+  "resources": [
+    {
+      "type": "aws_subnet",
+      "id": "subnet-a",
+      "managed": "unmanaged",
+      "attributes": {
+        "cidr_block": "10.0.1.0/24"
+      },
+      "links": [
+        {
+          "relation": "member_of",
+          "target_type": "aws_vpc",
+          "target_id": "vpc-a"
+        }
+      ]
+    },
+    {
+      "type": "aws_route_table",
+      "id": "rtb-a",
+      "managed": "unmanaged",
+      "attributes": {},
+      "links": [
+        {
+          "relation": "member_of",
+          "target_type": "aws_vpc",
+          "target_id": "vpc-a"
+        }
+      ]
+    },
+    {
+      "type": "aws_internet_gateway",
+      "id": "igw-a",
+      "managed": "unmanaged",
+      "attributes": {},
+      "links": [
+        {
+          "relation": "member_of",
+          "target_type": "aws_vpc",
+          "target_id": "vpc-a"
+        }
+      ]
+    },
+    {
+      "type": "aws_nat_gateway",
+      "id": "nat-a",
+      "managed": "unmanaged",
+      "attributes": {
+        "connectivity_type": "public",
+        "allocation_id": "eipalloc-a"
+      },
+      "links": [
+        {
+          "relation": "uses",
+          "target_type": "aws_subnet",
+          "target_id": "subnet-a"
+        }
+      ]
+    },
+    {
+      "type": "aws_lb_target_group",
+      "id": "app",
+      "managed": "unmanaged",
+      "attributes": {
+        "protocol": "HTTP",
+        "port": "80",
+        "target_type": "ip"
+      },
+      "arn": "tg-a",
+      "links": [
+        {
+          "relation": "member_of",
+          "target_type": "aws_vpc",
+          "target_id": "vpc-a"
+        }
+      ]
+    },
+    {
+      "type": "aws_lb_listener",
+      "id": "listener-a",
+      "managed": "unmanaged",
+      "attributes": {
+        "load_balancer_arn": "lb-a",
+        "port": "80",
+        "protocol": "HTTP",
+        "default_actions": "[{\"Type\": \"forward\", \"Target\": \"tg-a\"}]"
+      }
+    },
+    {
+      "type": "aws_ecs_task_definition",
+      "id": "app:1",
+      "managed": "unmanaged",
+      "attributes": {
+        "family": "app",
+        "container_definitions": "[{\"name\":\"app\",\"image\":\"app:v1\"}]"
+      },
+      "arn": "task-app"
+    },
+    {
+      "type": "aws_ecs_service",
+      "id": "cluster/app",
+      "managed": "unmanaged",
+      "attributes": {
+        "load_balancer_bindings": "{\"tg-a\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"tg-a\"}}"
+      }
+    }
+  ]
+}

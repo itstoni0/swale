@@ -86,6 +86,7 @@ const (
 	ConvertEnabled      = "enabled_disabled"
 	ConvertECSName      = "ecs_service_name"
 	ConvertECSCluster   = "ecs_cluster_arn"
+	ConvertBindings     = "ecs_load_balancers"
 	ConvertIndexMap     = "index_map"
 	ConvertIndexList    = "index_list"
 	ConvertLinkList     = "link_list"
@@ -354,6 +355,8 @@ func convertMatches(input Input) bool {
 		return typ == TypeString && input.From == "id"
 	case ConvertECSCluster:
 		return typ == TypeString && input.From == "attribute:cluster"
+	case ConvertBindings:
+		return typ == TypeMap && input.From == "attribute:load_balancer_bindings"
 	case ConvertIndexMap:
 		return typ == TypeMap && indexFrom.MatchString(input.From)
 	case ConvertIndexList:

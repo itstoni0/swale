@@ -152,6 +152,7 @@ var publicMapping = Mapping{
 				// The inventory id is cluster/name.
 				// The module input is the service name.
 				{From: "id", To: "name", Type: TypeString, Convert: ConvertECSName},
+				{From: "attribute:load_balancer_bindings", To: "load_balancer", Type: TypeMap, Convert: ConvertBindings},
 				{From: "attribute:launch_type", To: "launch_type", Type: TypeString},
 				{From: "attribute:desired_count", To: "desired_count", Type: TypeNumber, Convert: ConvertNumber},
 				// The inventory value is ENABLED or DISABLED.
