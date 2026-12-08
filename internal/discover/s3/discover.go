@@ -1,6 +1,7 @@
 // Package s3 discovers S3 buckets in one AWS Region.
 // The package calls S3 through an awsread session.
-// Discover reads encryption, the version status, the public access block, and the bucket policy.
+// Discover reads encryption, the version status, MFA delete, the public access block, and the bucket policy.
+// Discover also reads the account public access block through S3 Control.
 // Discover returns inventory values.
 // Discover does not store the resources.
 // Discover does not read object bytes.
@@ -19,7 +20,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3control"
 	"github.com/aws/smithy-go"
+	smithyendpoints "github.com/aws/smithy-go/endpoints"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/itstoni0/swale/internal/awsread"
@@ -28,13 +31,20 @@ import (
 
 // These errors tell why Discover refused the call.
 var (
-	ErrNilSession  = errors.New("session is nil")
-	ErrNilContext  = errors.New("context is nil")
-	errEmptyRegion = errors.New("region is empty")
+	ErrNilSession   = errors.New("session is nil")
+	ErrNilContext   = errors.New("context is nil")
+	errEmptyRegion  = errors.New("region is empty")
+	errEmptyAccount = errors.New("account is empty")
 )
 
 // TypeBucket is the inventory type for an S3 bucket.
 const TypeBucket = "aws_s3_bucket"
+
+// TypeAccountPublicAccessBlock is the inventory type for the account public access block.
+// The setting applies to the full account, not to one bucket.
+// The resource ID is the account ID.
+// Discover returns one such resource for each run.
+const TypeAccountPublicAccessBlock = "aws_s3_account_public_access_block"
 
 // These API error codes mean the bucket has no such setting.
 const (
@@ -56,6 +66,14 @@ type api interface {
 // Compile-time check: the SDK client implements api.
 var _ api = (*awss3.Client)(nil)
 
+// accountAPI is the read call for the account public access block.
+type accountAPI interface {
+	GetPublicAccessBlock(context.Context, *s3control.GetPublicAccessBlockInput, ...func(*s3control.Options)) (*s3control.GetPublicAccessBlockOutput, error)
+}
+
+// Compile-time check: the S3 Control client implements accountAPI.
+var _ accountAPI = (*s3control.Client)(nil)
+
 // bucket is the settings for one S3 bucket before conversion.
 // The public result is an inventory resource.
 type bucket struct {
@@ -65,6 +83,7 @@ type bucket struct {
 	region       string
 	encryption   []encryptionRule
 	versioning   string
+	mfaDelete    string
 	publicAccess publicAccessBlock
 	policy       string
 }
@@ -78,8 +97,8 @@ type encryptionRule struct {
 	KMSKeyID  string
 }
 
-// publicAccessBlock is the bucket public access block.
-// Set is false when the bucket has no public access block.
+// publicAccessBlock is a bucket or an account public access block.
+// Set is false when the bucket or the account has no public access block.
 type publicAccessBlock struct {
 	Set                   bool
 	BlockPublicAcls       bool
@@ -90,6 +109,7 @@ type publicAccessBlock struct {
 
 // Discover returns the S3 buckets in the session Region.
 // Each bucket is an inventory resource.
+// Discover also returns the account public access block as one resource.
 // The managed status is unknown.
 // Discover returns no object bytes.
 func Discover(ctx context.Context, sess *awsread.Session) (inventory.Inventory, error) {
@@ -100,7 +120,21 @@ func Discover(ctx context.Context, sess *awsread.Session) (inventory.Inventory, 
 	if err != nil {
 		return inventory.Inventory{}, fmt.Errorf("discover buckets: %w", err)
 	}
-	return collect(ctx, newAPI(sess), caller.AccountID, caller.Region)
+	return discover(ctx, newAPI(sess), newAccountAPI(sess), caller.AccountID, caller.Region)
+}
+
+// discover reads the buckets and then the account public access block.
+func discover(ctx context.Context, client api, control accountAPI, account, region string) (inventory.Inventory, error) {
+	inv, err := collect(ctx, client, account, region)
+	if err != nil {
+		return inventory.Inventory{}, err
+	}
+	block, err := readAccountPublicAccess(ctx, control, account, strings.TrimSpace(region))
+	if err != nil {
+		return inventory.Inventory{}, err
+	}
+	inv.Resources = append(inv.Resources, block)
+	return inv, nil
 }
 
 // newAPI builds the S3 client from the read-only session.
@@ -112,6 +146,35 @@ func newAPI(sess *awsread.Session) api {
 			o.UsePathStyle = true
 		}
 	})
+}
+
+// newAccountAPI builds the S3 Control client from the read-only session.
+// S3 Control puts the account ID in front of the endpoint host name.
+// A custom endpoint does not have that host name.
+// For a custom endpoint, the client removes the account ID from the host name.
+func newAccountAPI(sess *awsread.Session) accountAPI {
+	return s3control.NewFromConfig(sess.Config(), func(o *s3control.Options) {
+		if os.Getenv("AWS_ENDPOINT_URL") != "" {
+			o.EndpointResolverV2 = customEndpoint{next: o.EndpointResolverV2}
+		}
+	})
+}
+
+// customEndpoint removes the account ID prefix from the endpoint host name.
+type customEndpoint struct {
+	next s3control.EndpointResolverV2
+}
+
+// ResolveEndpoint returns the endpoint from next without the account ID prefix.
+func (r customEndpoint) ResolveEndpoint(ctx context.Context, params s3control.EndpointParameters) (smithyendpoints.Endpoint, error) {
+	endpoint, err := r.next.ResolveEndpoint(ctx, params)
+	if err != nil {
+		return endpoint, err
+	}
+	if account := aws.ToString(params.AccountId); account != "" {
+		endpoint.URI.Host = strings.TrimPrefix(endpoint.URI.Host, account+".")
+	}
+	return endpoint, nil
 }
 
 func validate(ctx context.Context, sess *awsread.Session) error {
@@ -217,7 +280,7 @@ func readSettings(ctx context.Context, client api, name string) (bucket, error) 
 	if err != nil {
 		return bucket{}, err
 	}
-	versioning, err := readVersioning(ctx, client, name)
+	versioning, mfaDelete, err := readVersioning(ctx, client, name)
 	if err != nil {
 		return bucket{}, err
 	}
@@ -232,6 +295,7 @@ func readSettings(ctx context.Context, client api, name string) (bucket, error) 
 	return bucket{
 		encryption:   rules,
 		versioning:   versioning,
+		mfaDelete:    mfaDelete,
 		publicAccess: access,
 		policy:       policy,
 	}, nil
@@ -248,13 +312,8 @@ func (b bucket) asResource() inventory.Resource {
 		attrs = addString(attrs, "encryption_"+n+"_kms_key_id", rule.KMSKeyID)
 	}
 	attrs = addString(attrs, "versioning", b.versioning)
-	if b.publicAccess.Set {
-		attrs = addString(attrs, "public_access_block", "true")
-		attrs = addString(attrs, "block_public_acls", boolText(b.publicAccess.BlockPublicAcls))
-		attrs = addString(attrs, "ignore_public_acls", boolText(b.publicAccess.IgnorePublicAcls))
-		attrs = addString(attrs, "block_public_policy", boolText(b.publicAccess.BlockPublicPolicy))
-		attrs = addString(attrs, "restrict_public_buckets", boolText(b.publicAccess.RestrictPublicBuckets))
-	}
+	attrs = addString(attrs, "mfa_delete", b.mfaDelete)
+	attrs = b.publicAccess.addTo(attrs)
 	attrs = addString(attrs, "bucket_policy", b.policy)
 	return inventory.Resource{
 		Type:       TypeBucket,
@@ -265,6 +324,20 @@ func (b bucket) asResource() inventory.Resource {
 		Managed:    inventory.StatusUnknown,
 		Attributes: attrs,
 	}
+}
+
+// addTo adds the public access block keys to attrs.
+// addTo adds no key when the block is not set.
+func (p publicAccessBlock) addTo(attrs map[string]string) map[string]string {
+	if !p.Set {
+		return attrs
+	}
+	attrs = addString(attrs, "public_access_block", "true")
+	attrs = addString(attrs, "block_public_acls", boolText(p.BlockPublicAcls))
+	attrs = addString(attrs, "ignore_public_acls", boolText(p.IgnorePublicAcls))
+	attrs = addString(attrs, "block_public_policy", boolText(p.BlockPublicPolicy))
+	attrs = addString(attrs, "restrict_public_buckets", boolText(p.RestrictPublicBuckets))
+	return attrs
 }
 
 func addString(attrs map[string]string, key, value string) map[string]string {
@@ -316,15 +389,17 @@ func readEncryption(ctx context.Context, client api, name string) ([]encryptionR
 	return rules, nil
 }
 
-func readVersioning(ctx context.Context, client api, name string) (string, error) {
+// readVersioning returns the version status and the MFA delete status.
+// S3 returns no MFA delete status for a bucket that never had versioning.
+func readVersioning(ctx context.Context, client api, name string) (string, string, error) {
 	out, err := client.GetBucketVersioning(ctx, &awss3.GetBucketVersioningInput{Bucket: aws.String(name)})
 	if err != nil {
-		return "", fmt.Errorf("discover buckets: read versioning %q: %w", name, err)
+		return "", "", fmt.Errorf("discover buckets: read versioning %q: %w", name, err)
 	}
 	if out == nil {
-		return "", fmt.Errorf("discover buckets: read versioning %q returned no output", name)
+		return "", "", fmt.Errorf("discover buckets: read versioning %q returned no output", name)
 	}
-	return strings.TrimSpace(string(out.Status)), nil
+	return strings.TrimSpace(string(out.Status)), strings.TrimSpace(string(out.MFADelete)), nil
 }
 
 func readPublicAccess(ctx context.Context, client api, name string) (publicAccessBlock, error) {
@@ -348,6 +423,41 @@ func readPublicAccess(ctx context.Context, client api, name string) (publicAcces
 		IgnorePublicAcls:      aws.ToBool(cfg.IgnorePublicAcls),
 		BlockPublicPolicy:     aws.ToBool(cfg.BlockPublicPolicy),
 		RestrictPublicBuckets: aws.ToBool(cfg.RestrictPublicBuckets),
+	}, nil
+}
+
+// readAccountPublicAccess returns the account public access block as one resource.
+// The resource has no public access keys when the account has no block.
+func readAccountPublicAccess(ctx context.Context, control accountAPI, account, region string) (inventory.Resource, error) {
+	account = strings.TrimSpace(account)
+	if account == "" {
+		return inventory.Resource{}, fmt.Errorf("discover buckets: read account public access block: %w", errEmptyAccount)
+	}
+	out, err := control.GetPublicAccessBlock(ctx, &s3control.GetPublicAccessBlockInput{AccountId: aws.String(account)})
+	var block publicAccessBlock
+	switch {
+	case absent(err, codeNoPublicAccess):
+	case err != nil:
+		return inventory.Resource{}, fmt.Errorf("discover buckets: read account public access block: %w", err)
+	case out == nil:
+		return inventory.Resource{}, errors.New("discover buckets: read account public access block returned no output")
+	case out.PublicAccessBlockConfiguration != nil:
+		cfg := out.PublicAccessBlockConfiguration
+		block = publicAccessBlock{
+			Set:                   true,
+			BlockPublicAcls:       aws.ToBool(cfg.BlockPublicAcls),
+			IgnorePublicAcls:      aws.ToBool(cfg.IgnorePublicAcls),
+			BlockPublicPolicy:     aws.ToBool(cfg.BlockPublicPolicy),
+			RestrictPublicBuckets: aws.ToBool(cfg.RestrictPublicBuckets),
+		}
+	}
+	return inventory.Resource{
+		Type:       TypeAccountPublicAccessBlock,
+		ID:         account,
+		Account:    account,
+		Region:     region,
+		Managed:    inventory.StatusUnknown,
+		Attributes: block.addTo(nil),
 	}, nil
 }
 

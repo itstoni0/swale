@@ -5,6 +5,7 @@ package ecs
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,9 @@ func TestEmulatorDiscoversECS(t *testing.T) {
 			Name:      aws.String("app"),
 			Image:     aws.String("public.ecr.aws/docker/library/nginx:stable"),
 			Essential: aws.Bool(true),
+			// Fargate does not allow a privileged container.
+			Privileged:             aws.Bool(false),
+			ReadonlyRootFilesystem: aws.Bool(true),
 			Environment: []ecstypes.KeyValuePair{{
 				Name:  aws.String("DB_PASSWORD"),
 				Value: aws.String(envValueLive),
@@ -118,6 +122,14 @@ func TestEmulatorDiscoversECS(t *testing.T) {
 	}
 	if !hasLink(foundService, network.RelationUses, network.TypeSubnet, subnetID) {
 		t.Fatalf("service links %#v", foundService.Links)
+	}
+	taskID := family + ":" + strconv.FormatInt(int64(registered.TaskDefinition.Revision), 10)
+	foundTask := resourceByID(t, got, taskID)
+	if foundTask.Type != TypeTaskDefinition {
+		t.Fatalf("task definition %#v", foundTask)
+	}
+	if foundTask.Attributes["container_1_privileged"] != "false" || foundTask.Attributes["container_1_readonly_root_filesystem"] != "true" {
+		t.Fatalf("task definition container settings %#v", foundTask.Attributes)
 	}
 	text := inventoryJSON(t, got)
 	if strings.Contains(text, envValueLive) || strings.Contains(text, secretARNLive) {
