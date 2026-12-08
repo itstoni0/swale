@@ -247,6 +247,23 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		return r.Type == "aws_lb_target_group" && (a["protocol"] == "HTTP" || a["protocol"] == "HTTPS") && !strings.HasPrefix(a["health_check_path"], "/")
 	case "SWL-ALB-005":
 		return r.Type == "aws_lb" && zonesFail(linked(r, "uses", "aws_subnet"), all)
+	case "SWL-ALB-006":
+		if r.Type != "aws_lb_listener" || a["protocol"] != "HTTP" {
+			return false
+		}
+		for k, v := range a {
+			m := indexed.FindStringSubmatch(k)
+			if m != nil && m[1] == "default_action" && m[3] == "_type" && v == "redirect" && a["default_action_"+m[2]+"_redirect_protocol"] == "HTTPS" {
+				return false
+			}
+		}
+		return true
+	case "SWL-ALB-007":
+		return r.Type == "aws_lb" && (a["access_logs_enabled"] != "true" || a["access_logs_bucket"] == "")
+	case "SWL-ALB-008":
+		return r.Type == "aws_lb" && a["deletion_protection"] != "true"
+	case "SWL-ALB-009":
+		return r.Type == "aws_lb" && a["drop_invalid_header_fields"] != "true"
 	case "SWL-RDS-001":
 		return r.Type == "aws_db_instance" && a["storage_encrypted"] != "true"
 	case "SWL-RDS-002":
@@ -257,6 +274,15 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		return r.Type == "aws_db_instance" && a["deletion_protection"] != "true"
 	case "SWL-RDS-005":
 		return r.Type == "aws_db_instance" && a["multi_az"] != "true"
+	case "SWL-RDS-006":
+		return r.Type == "aws_db_instance" && a["auto_minor_version_upgrade"] != "true"
+	case "SWL-RDS-007":
+		if r.Type != "aws_db_instance" || (a["engine"] != "" && !slices.Contains([]string{"mariadb", "mysql", "postgres", "aurora-mysql", "aurora-postgresql"}, a["engine"])) {
+			return false
+		}
+		return a["iam_database_authentication_enabled"] != "true"
+	case "SWL-RDS-008":
+		return r.Type == "aws_db_instance" && !strings.HasPrefix(a["engine"], "aurora") && !slices.Contains([]string{"active", "creating", "rotating"}, a["master_user_secret_status"])
 	}
 	return false
 }
