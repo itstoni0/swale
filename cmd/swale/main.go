@@ -85,10 +85,7 @@ func (w workspace) discover(ctx context.Context, path string) (any, error) {
 // current reads the present resources from the store at path.
 // current does not create a store.
 func current(ctx context.Context, path string) (inventory.Inventory, error) {
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return inventory.Inventory{}, fmt.Errorf("no inventory store at %s: run swale discover first", path)
-	}
-	store, err := inventory.Open(path)
+	store, err := openExisting(path)
 	if err != nil {
 		return inventory.Inventory{}, err
 	}
@@ -112,15 +109,19 @@ func (w workspace) server() *mcp.Server {
 		})
 	}
 	w.addLedgerTools(server)
+	w.addQueryTools(server)
 	return server
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|ledger|mcp} [-dir output] [-repo repository]")
+		return errors.New("usage: swale {discover|report|generate|list|show|history|blame|changes|ledger|mcp} [-dir output] [-repo repository]")
 	}
 	op := args[0]
 	if op == "ledger" {
 		return runLedger(ctx, args[1:], out)
+	}
+	if queryOps[op] {
+		return runQuery(ctx, op, args[1:], out)
 	}
 	switch op {
 	case "discover", "report", "generate", "mcp":

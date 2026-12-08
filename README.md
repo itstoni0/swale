@@ -40,6 +40,7 @@ For an MCP client, set the command to `swale` and the arguments to
 `mcp -repo /path/to/terragrunt/repo -dir /path/to/private/output`.
 The stdio server exposes the same discover, report, and generate operations.
 It also exposes the `ledger_append`, `ledger_verify`, and `ledger_export` tools.
+It also exposes the list, show, history, blame, and changes queries as tools with the same names.
 
 Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
 The generated unit sources and the materialized stack have separate paths.
@@ -82,3 +83,28 @@ When a record is broken, the command names the first broken record and exits wit
 Both `append` and `verify` report a record whose requester and approver are the same person.
 They do not reject that record.
 `swale ledger export` writes one evidence bundle into an empty directory.
+
+## Query the live inventory
+
+These commands read the inventory store in the output directory.
+Use the same output directory as `swale discover`.
+They do not call AWS.
+Each command writes one line of JSON.
+The output for the same store is the same, byte for byte.
+Secret values stay redacted.
+
+```sh
+swale list -dir "$work" [-type aws_vpc] [-managed unmanaged]
+swale show -dir "$work" -id aws_vpc/vpc-0a1b2c3d
+swale history -dir "$work" -id aws_vpc/vpc-0a1b2c3d
+swale blame -dir "$work" -id aws_vpc/vpc-0a1b2c3d
+swale changes -dir "$work" -since 2026-12-01T10:00:00Z
+```
+
+`list` shows the current version of each present resource, ordered by resource ID.
+`show` shows the latest version of one resource.
+When discovery no longer finds the resource, the latest version is a removal and `removed` is true.
+`history` shows each version of one resource, from the oldest version to the newest version, removals included.
+`blame` shows the version, the author, and the reason of the last change of each current field.
+`changes` shows each version that Swale wrote at or after an RFC 3339 time, ordered by time, then by resource ID, then by version number.
+An unknown resource ID gives an error and exit status 1.

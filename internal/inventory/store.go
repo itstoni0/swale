@@ -46,6 +46,7 @@ const versionSuffix = ".jsonl"
 // List returns the latest version of each present resource with one managed status.
 // History returns every version of one resource, from the oldest version to the newest version.
 // Blame returns the last change of each current field.
+// Since returns each version written at or after a time, from every resource.
 type Store interface {
 	Put(ctx context.Context, change Change) (Record, bool, error)
 	Remove(ctx context.Context, removal Removal) (Record, bool, error)
@@ -53,6 +54,7 @@ type Store interface {
 	List(ctx context.Context, status ManagedStatus) ([]Record, error)
 	History(ctx context.Context, id string) ([]Record, error)
 	Blame(ctx context.Context, id string) ([]FieldBlame, error)
+	Since(ctx context.Context, since time.Time) ([]Record, error)
 }
 
 // Change is one write request.
@@ -269,27 +271,12 @@ func (s *FileStore) List(ctx context.Context, status ManagedStatus) ([]Record, e
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	entries, err := os.ReadDir(s.dir)
+	all, err := s.loadAll()
 	if err != nil {
 		return nil, fmt.Errorf("list resources: %w", err)
 	}
 	out := make([]Record, 0)
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, versionSuffix) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(s.dir, name))
-		if err != nil {
-			return nil, fmt.Errorf("list resources: %w", err)
-		}
-		recs, err := parseVersions(data)
-		if err != nil {
-			return nil, fmt.Errorf("list resources: %w", err)
-		}
-		if fileName(recs[0].ID) != name {
-			return nil, fmt.Errorf("list resources: %w: file name does not match the resource id", ErrCorrupt)
-		}
+	for _, recs := range all {
 		latest := recs[len(recs)-1]
 		if !latest.Removed && latest.Resource.Managed == status {
 			out = append(out, latest)
@@ -346,6 +333,69 @@ func (s *FileStore) Blame(ctx context.Context, id string) ([]FieldBlame, error) 
 		return nil, fmt.Errorf("read blame: %w", err)
 	}
 	return blameFor(recs), nil
+}
+
+// Since returns each version of each resource that the store wrote at or after since.
+// The result includes removal versions.
+// The result is ordered by time, then by resource ID, then by version number.
+func (s *FileStore) Since(ctx context.Context, since time.Time) ([]Record, error) {
+	if err := ready(ctx); err != nil {
+		return nil, fmt.Errorf("read changes: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.loadAll()
+	if err != nil {
+		return nil, fmt.Errorf("read changes: %w", err)
+	}
+	out := make([]Record, 0)
+	for _, recs := range all {
+		for _, rec := range recs {
+			if !rec.Version.Time.Before(since) {
+				out = append(out, rec)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b Record) int {
+		if c := a.Version.Time.Compare(b.Version.Time); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.ID, b.ID); c != 0 {
+			return c
+		}
+		return a.Version.Number - b.Version.Number
+	})
+	return out, nil
+}
+
+// loadAll reads every resource file in the store.
+// Each item holds every version of one resource.
+// The caller holds the lock.
+func (s *FileStore) loadAll() ([][]Record, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, err
+	}
+	var out [][]Record
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, versionSuffix) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.dir, name))
+		if err != nil {
+			return nil, err
+		}
+		recs, err := parseVersions(data)
+		if err != nil {
+			return nil, err
+		}
+		if fileName(recs[0].ID) != name {
+			return nil, fmt.Errorf("%w: file name does not match the resource id", ErrCorrupt)
+		}
+		out = append(out, recs)
+	}
+	return out, nil
 }
 
 // normalizeAudit checks the audit values of one write and returns them as a Version.

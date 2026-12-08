@@ -28,6 +28,13 @@ func normalize(res Resource) Resource {
 	return out
 }
 
+// Redact returns a copy of res with each secret value replaced by Redacted.
+// Redact does not change res.
+// A reader uses Redact to make sure that its output holds no secret value.
+func Redact(res Resource) Resource {
+	return normalize(res)
+}
+
 // redactMap returns a copy of in.
 // A secret-bearing field keeps its name.
 // The copy replaces a secret value with Redacted.
