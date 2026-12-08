@@ -103,6 +103,59 @@
       "attributes": {
         "load_balancer_bindings": "{\"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}}"
       }
+    },
+    {
+      "type": "aws_ecs_cluster",
+      "id": "demo",
+      "managed": "unmanaged",
+      "attributes": {},
+      "region": "us-east-1"
+    },
+    {
+      "type": "aws_lb",
+      "id": "demo",
+      "managed": "unmanaged",
+      "attributes": {
+        "scheme": "internal",
+        "type": "application"
+      },
+      "region": "us-east-1",
+      "arn": "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc",
+      "links": [
+        {
+          "relation": "uses",
+          "target_type": "aws_subnet",
+          "target_id": "subnet-extra"
+        }
+      ]
+    },
+    {
+      "type": "aws_db_instance",
+      "id": "demo",
+      "managed": "unmanaged",
+      "attributes": {
+        "engine": "postgres",
+        "class": "db.t3.micro",
+        "allocated_storage": "20",
+        "master_username": "demo"
+      },
+      "region": "us-east-1"
+    },
+    {
+      "type": "aws_db_subnet_group",
+      "id": "demo",
+      "managed": "unmanaged",
+      "attributes": {
+        "description": "database subnets"
+      },
+      "region": "us-east-1",
+      "links": [
+        {
+          "relation": "uses",
+          "target_type": "aws_subnet",
+          "target_id": "subnet-extra"
+        }
+      ]
     }
   ]
 }

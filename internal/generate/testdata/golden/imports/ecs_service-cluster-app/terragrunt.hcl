@@ -12,7 +12,7 @@ inputs = {
   create_task_exec_policy   = false
   create_tasks_iam_role     = false
   load_balancer = {
-    arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc = { target_group_arn = "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc", container_name = "app", container_port = 80 }
+    "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc" = { target_group_arn = "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc", container_name = "app", container_port = 80 }
   }
   name = "app"
 }

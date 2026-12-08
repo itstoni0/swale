@@ -107,6 +107,7 @@ func rawBody(address, id string, inputs []attrValue, blocks []string) string {
 	base := address
 	if index := strings.Index(base, "["); index >= 0 {
 		base = base[:index]
+		inputs = append([]attrValue{{name: "count", value: lineValue{text: "1"}}}, inputs...)
 	}
 	typ, name, _ := strings.Cut(base, ".")
 	// Join keeps the resource keyword out of a single quoted string.
@@ -162,7 +163,7 @@ func formatAttrs(attrs []attrValue, indent int) string {
 		first, rest, align := renderValue(attr.value, indent)
 		items[i] = renderedAttr{
 			comments: attr.comments,
-			name:     attr.name,
+			name:     keyName(attr.name),
 			first:    first,
 			rest:     rest,
 			align:    align,

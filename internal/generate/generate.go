@@ -240,11 +240,16 @@ func writeFiles(dir string, files []planned) error {
 	if len(files) == 0 {
 		return nil
 	}
+	var created []string
 	for _, file := range files {
 		path := filepath.Join(dir, filepath.FromSlash(file.rel))
 		if err := writeOne(path, file.body); err != nil {
+			for _, newPath := range created {
+				err = errors.Join(err, os.Remove(newPath))
+			}
 			return err
 		}
+		created = append(created, path)
 	}
 	return nil
 }
