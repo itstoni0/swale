@@ -22,6 +22,7 @@ import (
 // TestEmulatorDiscoversLoadBalancer creates one application load balancer.
 // Discovery then reads that load balancer.
 // The load balancer links to its VPC and to its subnets.
+// Discovery reads the invalid header drop attribute and the listener default action.
 func TestEmulatorDiscoversLoadBalancer(t *testing.T) {
 	requireEmulatorEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
@@ -65,6 +66,15 @@ func TestEmulatorDiscoversLoadBalancer(t *testing.T) {
 		defer cancel()
 		_, _ = rawELB.DeleteLoadBalancer(clean, &elbv2.DeleteLoadBalancerInput{LoadBalancerArn: aws.String(lbARN)})
 	})
+	if _, err := rawELB.ModifyLoadBalancerAttributes(ctx, &elbv2.ModifyLoadBalancerAttributesInput{
+		LoadBalancerArn: aws.String(lbARN),
+		Attributes: []elbv2types.LoadBalancerAttribute{{
+			Key:   aws.String("routing.http.drop_invalid_header_fields.enabled"),
+			Value: aws.String("true"),
+		}},
+	}); err != nil {
+		t.Fatalf("modify load balancer attributes: %v", err)
+	}
 	listener, err := rawELB.CreateListener(ctx, &elbv2.CreateListenerInput{
 		LoadBalancerArn: aws.String(lbARN),
 		Protocol:        elbv2types.ProtocolEnumHttp,
@@ -102,7 +112,13 @@ func TestEmulatorDiscoversLoadBalancer(t *testing.T) {
 	if !hasLink(lb, network.RelationUses, network.TypeSubnet, subnetA) || !hasLink(lb, network.RelationUses, network.TypeSubnet, subnetB) {
 		t.Fatalf("load balancer subnet links %#v", lb.Links)
 	}
+	if lb.Attributes["drop_invalid_header_fields"] != "true" {
+		t.Fatalf("load balancer attributes %#v", lb.Attributes)
+	}
 	foundListener := foundResource(t, got, listenerARN)
+	if foundListener.Attributes["default_action_count"] != "1" || foundListener.Attributes["default_action_1_type"] != "forward" {
+		t.Fatalf("listener attributes %#v", foundListener.Attributes)
+	}
 	if !hasLink(foundListener, network.RelationMemberOf, network.TypeVPC, vpcID) {
 		t.Fatalf("listener links %#v", foundListener.Links)
 	}
