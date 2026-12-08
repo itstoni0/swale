@@ -1,0 +1,287 @@
+package catalog
+
+// Public returns the terraform-aws-modules catalog.
+// The result is a copy.
+// Each module version is the git tag that was read.
+// Each module address is the resource address in that tag.
+// A raw entry has no module because no module fits that resource type.
+func Public() Mapping {
+	return clone(publicMapping)
+}
+
+// publicMapping is the CI catalog.
+// The addresses come from the module source at the pinned tag.
+// This file does not contain that source.
+var publicMapping = Mapping{
+	Name: NamePublic,
+	Entries: map[string]Entry{
+		// aws_vpc.this uses count.
+		// The address is aws_vpc.this[0] when the module creates the VPC.
+		// Tag v6.9.0, file main.tf.
+		"aws_vpc": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-vpc.git",
+			Version: "v6.9.0",
+			Address: "aws_vpc.this[0]",
+			Inputs: []Input{
+				{From: "attribute:cidr_block", To: "cidr", Type: TypeString},
+				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+		},
+		"aws_subnet": {
+			Address: "aws_subnet.this",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:cidr_block", To: "cidr_block"},
+				{From: "attribute:availability_zone", To: "availability_zone"},
+				{From: "attribute:map_public_ip_on_launch", To: "map_public_ip_on_launch", Type: TypeBool, Convert: ConvertBool},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_subnet.public, aws_subnet.private, aws_subnet.database, aws_subnet.redshift, aws_subnet.elasticache, aws_subnet.intra, and aws_subnet.outpost. Each resource uses count. There is no module for one subnet.",
+		},
+		"aws_route_table": {
+			Address: "aws_route_table.this",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_route_table.public, aws_route_table.private, aws_route_table.database, aws_route_table.redshift, aws_route_table.elasticache, and aws_route_table.intra. Each resource uses count. There is no module for one route table.",
+		},
+		"aws_internet_gateway": {
+			Address: "aws_internet_gateway.this",
+			Inputs: []Input{
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_internet_gateway.this[0] only as part of the network. There is no module for one internet gateway.",
+		},
+		"aws_nat_gateway": {
+			Address: "aws_nat_gateway.this",
+			Inputs: []Input{
+				{From: "link:uses:aws_subnet", To: "subnet_id"},
+				{From: "attribute:allocation_id", To: "allocation_id"},
+				{From: "attribute:connectivity_type", To: "connectivity_type"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The vpc module v6.9.0 creates aws_nat_gateway.this with count. The count is not always one. There is no module for one NAT gateway.",
+		},
+		// aws_security_group.this uses count.
+		// The address is aws_security_group.this[0] when the module creates the group.
+		// Tag v6.0.0, file main.tf.
+		"aws_security_group": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-security-group.git",
+			Version: "v6.0.0",
+			Address: "aws_security_group.this[0]",
+			Inputs: []Input{
+				{From: "attribute:group_name", To: "name", Type: TypeString},
+				{From: "attribute:description", To: "description", Type: TypeString},
+				{From: "link:member_of:aws_vpc", To: "vpc_id", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
+			},
+		},
+		// aws_s3_bucket.this uses count.
+		// The address is aws_s3_bucket.this[0] for a general purpose bucket.
+		// Tag v5.18.0, file main.tf.
+		"aws_s3_bucket": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-s3-bucket.git",
+			Version: "v5.18.0",
+			Address: "aws_s3_bucket.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "bucket", Type: TypeString},
+				// The inventory value is the versioning status.
+				// The module input is a map.
+				{From: "attribute:versioning", To: "versioning", Type: TypeMap, Convert: ConvertS3Versioning},
+				{From: "attribute:bucket_policy", To: "policy", Type: TypeString},
+				{From: "attribute:block_public_acls", To: "block_public_acls", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:ignore_public_acls", To: "ignore_public_acls", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:block_public_policy", To: "block_public_policy", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets", Type: TypeBool, Convert: ConvertBool},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+		},
+		// aws_iam_role.this uses count.
+		// The address is aws_iam_role.this[0] when the module creates the role.
+		// Tag v6.12.0, file modules/iam-role/main.tf.
+		"aws_iam_role": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-iam.git//modules/iam-role",
+			Version: "v6.12.0",
+			Address: "aws_iam_role.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "name", Type: TypeString},
+				{From: "index:attached_policy:arn", To: "policies", Type: TypeMap, Convert: ConvertIndexMap},
+				{From: "attribute:path", To: "path", Type: TypeString},
+				// The inventory value is one policy document.
+				// The module input is a list of policy documents.
+				{From: "attribute:trust_policy", To: "override_trust_policy_documents", Type: TypeList, Convert: ConvertJSONList},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
+			},
+		},
+		// aws_ecs_cluster.this uses count.
+		// The address is aws_ecs_cluster.this[0] when the module creates the cluster.
+		// Tag v7.7.0, file modules/cluster/main.tf.
+		"aws_ecs_cluster": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-ecs.git//modules/cluster",
+			Version: "v7.7.0",
+			Address: "aws_ecs_cluster.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "name", Type: TypeString},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+		},
+		// aws_ecs_service.this uses count.
+		// The address is aws_ecs_service.this[0] when the module creates the service.
+		// The default ignore_task_definition_changes value is false.
+		// Tag v7.7.0, file modules/service/main.tf.
+		"aws_ecs_service": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-ecs.git//modules/service",
+			Version: "v7.7.0",
+			Address: "aws_ecs_service.this[0]",
+			Inputs: []Input{
+				// The inventory id is cluster/name.
+				// The module input is the service name.
+				{From: "id", To: "name", Type: TypeString, Convert: ConvertECSName},
+				{From: "attribute:launch_type", To: "launch_type", Type: TypeString},
+				{From: "attribute:desired_count", To: "desired_count", Type: TypeNumber, Convert: ConvertNumber},
+				// The inventory value is ENABLED or DISABLED.
+				// The module input is a bool.
+				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: TypeBool, Convert: ConvertEnabled},
+				{From: "attribute:task_definition", To: "task_definition_arn", Type: TypeString},
+				// The attribute cluster is the cluster name.
+				// The module input is the cluster ARN.
+				{From: "attribute:cluster", To: "cluster_arn", Type: TypeString, Convert: ConvertECSCluster},
+				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
+				{From: "index:security_group", To: "security_group_ids", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// create_task_definition defaults to true.
+				// A true value creates a new task definition and ignores task_definition_arn.
+				{To: "create_task_definition", Type: TypeBool, Literal: "false"},
+				// The task execution role and the task role are created with the task definition.
+				// A false value keeps the existing roles.
+				{To: "create_task_exec_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "create_task_exec_policy", Type: TypeBool, Literal: "false"},
+				{To: "create_tasks_iam_role", Type: TypeBool, Literal: "false"},
+				// create_security_group defaults to true.
+				// The existing security group IDs come from security_group_N.
+				{To: "create_security_group", Type: TypeBool, Literal: "false"},
+			},
+		},
+		"aws_ecs_task_definition": {
+			Address: "aws_ecs_task_definition.this",
+			Inputs: []Input{
+				{From: "attribute:family", To: "family"},
+				{From: "attribute:container_definitions", To: "container_definitions"},
+				{From: "attribute:network_mode", To: "network_mode"},
+				{From: "attribute:cpu", To: "cpu"},
+				{From: "attribute:memory", To: "memory"},
+				{From: "attribute:execution_role_arn", To: "execution_role_arn"},
+				{From: "attribute:task_role_arn", To: "task_role_arn"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The ecs service module creates aws_ecs_task_definition.this[0] only together with a service. The container-definition module does not declare aws_ecs_task_definition. There is no module for one task definition.",
+		},
+		// aws_lb.this uses count.
+		// The address is aws_lb.this[0] when the module creates the load balancer.
+		// Tag v10.5.1, file main.tf.
+		"aws_lb": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-alb.git",
+			Version: "v10.5.1",
+			Address: "aws_lb.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "name", Type: TypeString},
+				// The inventory scheme is a name.
+				// The module input internal is a bool.
+				{From: "attribute:scheme", To: "internal", Type: TypeBool, Convert: ConvertALBInternal},
+				{From: "attribute:ip_address_type", To: "ip_address_type", Type: TypeString},
+				{From: "attribute:type", To: "load_balancer_type", Type: TypeString},
+				{From: "link:member_of:aws_vpc", To: "vpc_id", Type: TypeString},
+				{From: "link:uses:aws_subnet", To: "subnets", Type: TypeList, Convert: ConvertLinkList},
+				{From: "index:security_group", To: "security_groups", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+		},
+		"aws_lb_listener": {
+			Address: "aws_lb_listener.this",
+			Inputs: []Input{
+				{From: "attribute:load_balancer_arn", To: "load_balancer_arn"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:ssl_policy", To: "ssl_policy"},
+				{From: "attribute:certificate_arn", To: "certificate_arn"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_listener.this with for_each. The key is chosen by the caller. There is no single address for one listener.",
+		},
+		"aws_lb_target_group": {
+			Address: "aws_lb_target_group.this",
+			Inputs: []Input{
+				{From: "id", To: "name"},
+				{From: "link:member_of:aws_vpc", To: "vpc_id"},
+				{From: "attribute:protocol", To: "protocol"},
+				{From: "attribute:port", To: "port", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:target_type", To: "target_type"},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+			Reason: "The alb module v10.5.1 creates aws_lb_target_group.this with for_each. The key is chosen by the caller. There is no single address for one target group.",
+		},
+		// aws_db_instance.this uses count.
+		// The address is aws_db_instance.this[0] when the module creates the instance.
+		// Tag v7.2.2, file modules/db_instance/main.tf.
+		"aws_db_instance": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-rds.git//modules/db_instance",
+			Version: "v7.2.2",
+			Address: "aws_db_instance.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "identifier", Type: TypeString},
+				{From: "attribute:class", To: "instance_class", Type: TypeString},
+				{From: "attribute:engine", To: "engine", Type: TypeString},
+				{From: "attribute:engine_version", To: "engine_version", Type: TypeString},
+				{From: "attribute:master_username", To: "username", Type: TypeString},
+				{From: "attribute:allocated_storage", To: "allocated_storage", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:backup_retention_period", To: "backup_retention_period", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:publicly_accessible", To: "publicly_accessible", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:storage_encrypted", To: "storage_encrypted", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:multi_az", To: "multi_az", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:deletion_protection", To: "deletion_protection", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:kms_key_id", To: "kms_key_id", Type: TypeString},
+				{From: "attribute:availability_zone", To: "availability_zone", Type: TypeString},
+				{From: "attribute:db_subnet_group", To: "db_subnet_group_name", Type: TypeString},
+				{From: "index:security_group", To: "vpc_security_group_ids", Type: TypeList, Convert: ConvertIndexList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+			},
+		},
+		// aws_db_subnet_group.this uses count.
+		// The address is aws_db_subnet_group.this[0] when the module creates the group.
+		// Tag v7.2.2, file modules/db_subnet_group/main.tf.
+		"aws_db_subnet_group": {
+			Source:  "https://github.com/terraform-aws-modules/terraform-aws-rds.git//modules/db_subnet_group",
+			Version: "v7.2.2",
+			Address: "aws_db_subnet_group.this[0]",
+			Inputs: []Input{
+				{From: "id", To: "name", Type: TypeString},
+				{From: "attribute:description", To: "description", Type: TypeString},
+				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
+				{From: "region", To: "region", Type: TypeString},
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// use_name_prefix defaults to true.
+				// A true value turns the name into a prefix.
+				// The constant false keeps the inventory name.
+				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
+			},
+		},
+	},
+}

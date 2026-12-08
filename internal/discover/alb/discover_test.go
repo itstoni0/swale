@@ -68,17 +68,18 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"type":                 "application",
 		}, webLinks),
 		resource(TypeListener, arnOrphan, arnOrphan, nil, map[string]string{
-			"port":     "80",
-			"protocol": "HTTP",
+			"load_balancer_arn": arnMissing,
+			"port":              "80",
+			"protocol":          "HTTP",
 		}, nil),
 		resource(TypeListener, arnHTTPS, arnHTTPS, map[string]string{"Name": "https"}, map[string]string{
-			"load_balancer": "web",
-			"port":          "443",
-			"protocol":      "HTTPS",
-			"ssl_policy":    sslPolicy,
+			"load_balancer": "web", "load_balancer_arn": arnWebLB,
+			"port":       "443",
+			"protocol":   "HTTPS",
+			"ssl_policy": sslPolicy,
 		}, listenerLinks),
 		resource(TypeListener, arnHTTP, arnHTTP, nil, map[string]string{
-			"load_balancer": "web",
+			"load_balancer": "web", "load_balancer_arn": arnWebLB,
 		}, listenerLinks),
 		resource(TypeTargetGroup, "hook", "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/hook", nil, map[string]string{
 			"target_type": "lambda",
