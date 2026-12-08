@@ -218,3 +218,21 @@ func TestSecretName(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveReturnsWriteError(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := st.Put(context.Background(), sampleChange())
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := openAppend
+	t.Cleanup(func() { openAppend = orig })
+	openAppend = func(string) (syncFile, error) { return failWrite{}, nil }
+	_, added, err := st.Remove(context.Background(), Removal{ID: rec.ID, Author: "swale", Reason: "gone", Source: SourcePoll})
+	if err == nil || added {
+		t.Fatalf("Remove = %v, %v", added, err)
+	}
+}

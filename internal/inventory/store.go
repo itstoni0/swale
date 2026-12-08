@@ -42,11 +42,13 @@ const versionSuffix = ".jsonl"
 // Put writes one resource.
 // Put appends a version only when the document changes.
 // Get returns the latest version of one resource.
-// List returns the latest version of each resource with one managed status.
+// Remove appends a removal version when discovery no longer finds a resource.
+// List returns the latest version of each present resource with one managed status.
 // History returns every version of one resource, from the oldest version to the newest version.
 // Blame returns the last change of each current field.
 type Store interface {
 	Put(ctx context.Context, change Change) (Record, bool, error)
+	Remove(ctx context.Context, removal Removal) (Record, bool, error)
 	Get(ctx context.Context, id string) (Record, error)
 	List(ctx context.Context, status ManagedStatus) ([]Record, error)
 	History(ctx context.Context, id string) ([]Record, error)
@@ -65,6 +67,18 @@ type Change struct {
 	Time     time.Time
 }
 
+// Removal is one request to record that a resource is gone.
+// ID is the stable resource ID.
+// The caller sets Author, Reason, and Source.
+// A zero Time makes the store use the current time in UTC.
+type Removal struct {
+	ID     string
+	Author string
+	Reason string
+	Source string
+	Time   time.Time
+}
+
 // Version is the audit data for one write.
 type Version struct {
 	Number int
@@ -75,10 +89,13 @@ type Version struct {
 }
 
 // Record is one stored version of one resource.
+// Removed is true when discovery no longer found the resource.
+// A removal version keeps the last resource document.
 type Record struct {
 	ID       string
 	Version  Version
 	Resource Resource
+	Removed  bool
 }
 
 // FieldBlame is the last change of one field.
@@ -96,6 +113,7 @@ type versionLine struct {
 	Reason   string   `json:"reason"`
 	Source   string   `json:"source"`
 	Time     string   `json:"time"`
+	Removed  bool     `json:"removed,omitempty"`
 	Resource Resource `json:"resource"`
 }
 
@@ -159,7 +177,10 @@ func (s *FileStore) Put(ctx context.Context, change Change) (Record, bool, error
 	if err := ready(ctx); err != nil {
 		return Record{}, false, fmt.Errorf("put resource: %w", err)
 	}
-	author, reason, source, when, err := normalizeChange(change)
+	if err := validate(change.Resource); err != nil {
+		return Record{}, false, fmt.Errorf("put resource: %w", err)
+	}
+	audit, err := normalizeAudit(change.Author, change.Reason, change.Source, change.Time)
 	if err != nil {
 		return Record{}, false, fmt.Errorf("put resource: %w", err)
 	}
@@ -173,26 +194,47 @@ func (s *FileStore) Put(ctx context.Context, change Change) (Record, bool, error
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Record{}, false, fmt.Errorf("put resource: %w", err)
 	}
-	if len(recs) > 0 && sameFields(fieldsOf(recs[len(recs)-1].Resource), fieldsOf(res)) {
+	// A resource that comes back after a removal gets a new version, also when its fields are the same.
+	if len(recs) > 0 && !recs[len(recs)-1].Removed && sameFields(fieldsOf(recs[len(recs)-1].Resource), fieldsOf(res)) {
 		return recs[len(recs)-1], false, nil
 	}
-	number := 1
-	if len(recs) > 0 {
-		number = recs[len(recs)-1].Version.Number + 1
-	}
-	rec := Record{
-		ID: id,
-		Version: Version{
-			Number: number,
-			Author: author,
-			Reason: reason,
-			Source: source,
-			Time:   when,
-		},
-		Resource: res,
-	}
+	audit.Number = len(recs) + 1
+	rec := Record{ID: id, Version: audit, Resource: res}
 	if err := writeVersion(filepath.Join(s.dir, fileName(id)), rec); err != nil {
 		return Record{}, false, fmt.Errorf("put resource: %w", err)
+	}
+	return rec, true, nil
+}
+
+// Remove records that removal.ID is gone.
+// The removal version keeps the last resource document.
+// Remove returns ErrNotFound when the store has no version of the resource.
+// The bool is true when Remove appends a new version.
+// The bool is false when the latest version is already a removal.
+func (s *FileStore) Remove(ctx context.Context, removal Removal) (Record, bool, error) {
+	if err := ready(ctx); err != nil {
+		return Record{}, false, fmt.Errorf("remove resource: %w", err)
+	}
+	audit, err := normalizeAudit(removal.Author, removal.Reason, removal.Source, removal.Time)
+	if err != nil {
+		return Record{}, false, fmt.Errorf("remove resource: %w", err)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	recs, err := s.load(removal.ID)
+	if err != nil {
+		return Record{}, false, fmt.Errorf("remove resource: %w", err)
+	}
+	latest := recs[len(recs)-1]
+	if latest.Removed {
+		return latest, false, nil
+	}
+	audit.Number = len(recs) + 1
+	rec := Record{ID: latest.ID, Version: audit, Resource: latest.Resource, Removed: true}
+	if err := writeVersion(filepath.Join(s.dir, fileName(rec.ID)), rec); err != nil {
+		return Record{}, false, fmt.Errorf("remove resource: %w", err)
 	}
 	return rec, true, nil
 }
@@ -211,7 +253,8 @@ func (s *FileStore) Get(ctx context.Context, id string) (Record, error) {
 	return recs[len(recs)-1], nil
 }
 
-// List returns the latest version of each resource with status.
+// List returns the latest version of each present resource with status.
+// List skips a resource whose latest version is a removal.
 // The result is ordered by resource ID.
 func (s *FileStore) List(ctx context.Context, status ManagedStatus) ([]Record, error) {
 	if err := ready(ctx); err != nil {
@@ -248,9 +291,27 @@ func (s *FileStore) List(ctx context.Context, status ManagedStatus) ([]Record, e
 			return nil, fmt.Errorf("list resources: %w: file name does not match the resource id", ErrCorrupt)
 		}
 		latest := recs[len(recs)-1]
-		if latest.Resource.Managed == status {
+		if !latest.Removed && latest.Resource.Managed == status {
 			out = append(out, latest)
 		}
+	}
+	slices.SortFunc(out, func(a, b Record) int {
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
+// Current returns the latest version of each present resource in st, for each managed status.
+// Current skips a resource whose latest version is a removal.
+// The result is ordered by resource ID.
+func Current(ctx context.Context, st Store) ([]Record, error) {
+	var out []Record
+	for _, status := range []ManagedStatus{StatusManaged, StatusUnmanaged, StatusUnknown} {
+		recs, err := st.List(ctx, status)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, recs...)
 	}
 	slices.SortFunc(out, func(a, b Record) int {
 		return strings.Compare(a.ID, b.ID)
@@ -287,28 +348,25 @@ func (s *FileStore) Blame(ctx context.Context, id string) ([]FieldBlame, error) 
 	return blameFor(recs), nil
 }
 
-// normalizeChange checks change and returns the stored audit values.
-func normalizeChange(change Change) (string, string, string, time.Time, error) {
-	if err := validate(change.Resource); err != nil {
-		return "", "", "", time.Time{}, err
-	}
-	author := strings.TrimSpace(change.Author)
+// normalizeAudit checks the audit values of one write and returns them as a Version.
+// The caller sets the version number.
+func normalizeAudit(author, reason, source string, when time.Time) (Version, error) {
+	author = strings.TrimSpace(author)
 	if author == "" {
-		return "", "", "", time.Time{}, ErrEmptyAuthor
+		return Version{}, ErrEmptyAuthor
 	}
-	reason := strings.TrimSpace(change.Reason)
+	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return "", "", "", time.Time{}, ErrEmptyReason
+		return Version{}, ErrEmptyReason
 	}
-	source := strings.TrimSpace(change.Source)
+	source = strings.TrimSpace(source)
 	if source == "" {
-		return "", "", "", time.Time{}, ErrEmptySource
+		return Version{}, ErrEmptySource
 	}
-	when := change.Time
 	if when.IsZero() {
 		when = time.Now()
 	}
-	return author, reason, source, when.UTC(), nil
+	return Version{Author: author, Reason: reason, Source: source, Time: when.UTC()}, nil
 }
 
 func ready(ctx context.Context) error {
@@ -400,6 +458,7 @@ func decodeLine(line string, wantNumber int) (Record, error) {
 			Time:   parsed.UTC(),
 		},
 		Resource: raw.Resource,
+		Removed:  raw.Removed,
 	}, nil
 }
 
@@ -427,6 +486,7 @@ func writeVersion(path string, rec Record) error {
 		Reason:   rec.Version.Reason,
 		Source:   rec.Version.Source,
 		Time:     rec.Version.Time.Format(time.RFC3339Nano),
+		Removed:  rec.Removed,
 		Resource: rec.Resource,
 	}
 	payload, err := marshalVersion(line)

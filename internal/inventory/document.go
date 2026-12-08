@@ -170,6 +170,10 @@ func blameFor(recs []Record) []FieldBlame {
 	prev := map[string]string{}
 	for _, rec := range recs {
 		next := fieldsOf(rec.Resource)
+		// The removed field shows which version recorded the removal.
+		if rec.Removed {
+			next["removed"] = "true"
+		}
 		updated := make(map[string]FieldBlame, len(next))
 		for name, value := range next {
 			if old, ok := prev[name]; ok && old == value {
