@@ -32,3 +32,6 @@ swale generate -dir "$work"
 For an MCP client, set the command to `swale` and the arguments to
 `mcp -repo /path/to/terragrunt/repo -dir /path/to/private/output`.
 The stdio server exposes the same discover, report, and generate operations.
+
+Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
+The generated unit sources and the materialized stack have separate paths.
