@@ -137,9 +137,12 @@ Each check uses attributes that RDS discovery stores.
 - Resource type: aws_db_instance
 - Attribute keys: engine
 - Attribute keys: master_user_secret_status
+- Attribute keys: read_replica_source
 - Skip: The check does not apply when the engine value starts with aurora.
+- Skip: The check does not apply when read_replica_source is not empty.
 - Pass: The value is active, creating, or rotating.
 - Fail: The value is impaired.
 - Fail: The key is absent.
 - Note: An absent key means that RDS does not manage the password.
 - Note: Aurora manages the password on the DB cluster, not on the DB instance.
+- Note: A read replica takes its master user from the source database.

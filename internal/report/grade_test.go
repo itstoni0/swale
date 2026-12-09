@@ -144,6 +144,7 @@ func TestRuleEdgeCases(t *testing.T) {
 		{"absent secret status fails", "SWL-RDS-008", "aws_db_instance", attrs{"engine": "postgres"}, true},
 		{"rotating secret passes", "SWL-RDS-008", "aws_db_instance", attrs{"master_user_secret_status": "rotating"}, false},
 		{"creating secret passes", "SWL-RDS-008", "aws_db_instance", attrs{"master_user_secret_status": "creating"}, false},
+		{"read replica skips the secret rule", "SWL-RDS-008", "aws_db_instance", attrs{"engine": "postgres", "read_replica_source": "primary"}, false},
 		{"aurora skips the secret rule", "SWL-RDS-008", "aws_db_instance", attrs{"engine": "aurora-mysql"}, false},
 		{"other type skips the database rules", "SWL-RDS-008", "aws_lb", nil, false},
 		{"other type skips the load balancer rules", "SWL-ALB-008", "aws_db_instance", nil, false},
