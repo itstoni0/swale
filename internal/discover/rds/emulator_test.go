@@ -24,6 +24,7 @@ const masterPasswordLive = "rds-master-password-swale-32"
 // TestEmulatorDiscoversDBInstance creates one DB instance.
 // Discovery then reads that DB instance.
 // The master password does not appear in the inventory JSON.
+// Discovery reads the minor version upgrade setting and the IAM authentication setting.
 func TestEmulatorDiscoversDBInstance(t *testing.T) {
 	requireEmulatorEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
@@ -61,14 +62,16 @@ func TestEmulatorDiscoversDBInstance(t *testing.T) {
 		t.Fatalf("create subnet group: %v", err)
 	}
 	if _, err := rawRDS.CreateDBInstance(ctx, &awsrds.CreateDBInstanceInput{
-		DBInstanceIdentifier: aws.String(name),
-		DBInstanceClass:      aws.String("db.t3.micro"),
-		Engine:               aws.String("postgres"),
-		MasterUsername:       aws.String("swale"),
-		MasterUserPassword:   aws.String(masterPasswordLive),
-		AllocatedStorage:     aws.Int32(20),
-		DBSubnetGroupName:    aws.String(group),
-		PubliclyAccessible:   aws.Bool(false),
+		DBInstanceIdentifier:            aws.String(name),
+		DBInstanceClass:                 aws.String("db.t3.micro"),
+		Engine:                          aws.String("postgres"),
+		MasterUsername:                  aws.String("swale"),
+		MasterUserPassword:              aws.String(masterPasswordLive),
+		AllocatedStorage:                aws.Int32(20),
+		DBSubnetGroupName:               aws.String(group),
+		PubliclyAccessible:              aws.Bool(false),
+		AutoMinorVersionUpgrade:         aws.Bool(false),
+		EnableIAMDatabaseAuthentication: aws.Bool(true),
 	}); err != nil {
 		t.Fatalf("create db instance: %v", err)
 	}
@@ -84,6 +87,9 @@ func TestEmulatorDiscoversDBInstance(t *testing.T) {
 	db := resourceByID(t, got, name)
 	if db.Type != TypeDBInstance || db.Account != "000000000000" || db.Managed != inventory.StatusUnknown {
 		t.Fatalf("db instance %#v", db)
+	}
+	if db.Attributes["auto_minor_version_upgrade"] != "false" || db.Attributes["iam_database_authentication_enabled"] != "true" {
+		t.Fatalf("db instance attributes %#v", db.Attributes)
 	}
 	if !hasLink(db, network.RelationMemberOf, network.TypeVPC, vpcID) {
 		t.Fatalf("db instance has no VPC link: %#v", db.Links)

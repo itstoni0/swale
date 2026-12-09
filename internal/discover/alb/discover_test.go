@@ -58,14 +58,19 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"type": "application",
 		}, nil),
 		resource(TypeLoadBalancer, "web", arnWebLB, map[string]string{"Empty": "", "Name": "web"}, map[string]string{
-			"dns_name":             "web-1.us-east-1.elb.amazonaws.com",
-			"ip_address_type":      "ipv4",
-			"scheme":               "internet-facing",
-			"security_group_1":     "sg-1",
-			"security_group_2":     "sg-2",
-			"security_group_count": "2",
-			"state":                "active",
-			"type":                 "application",
+			"access_logs_bucket":         "logs-bucket",
+			"access_logs_enabled":        "true",
+			"access_logs_prefix":         "web",
+			"deletion_protection":        "true",
+			"drop_invalid_header_fields": "false",
+			"dns_name":                   "web-1.us-east-1.elb.amazonaws.com",
+			"ip_address_type":            "ipv4",
+			"scheme":                     "internet-facing",
+			"security_group_1":           "sg-1",
+			"security_group_2":           "sg-2",
+			"security_group_count":       "2",
+			"state":                      "active",
+			"type":                       "application",
 		}, webLinks),
 		resource(TypeListener, arnOrphan, arnOrphan, nil, map[string]string{
 			"load_balancer_arn": arnMissing,
@@ -105,6 +110,7 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 	wantCalls := []string{
 		"DescribeLoadBalancers", "DescribeLoadBalancers",
 		"DescribeTags",
+		"DescribeLoadBalancerAttributes",
 		"DescribeListeners", "DescribeListeners",
 		"DescribeTags",
 		"DescribeTargetGroups", "DescribeTargetGroups",
@@ -127,6 +133,8 @@ func TestCollectFailures(t *testing.T) {
 		{name: "describe load balancers", op: "DescribeLoadBalancers", mode: "error", text: "describe load balancers"},
 		{name: "describe listeners", op: "DescribeListeners", mode: "error", text: "describe listeners"},
 		{name: "describe target groups", op: "DescribeTargetGroups", mode: "error", text: "describe target groups"},
+		{name: "describe load balancer attributes", op: "DescribeLoadBalancerAttributes", mode: "error", text: "describe load balancer attributes"},
+		{name: "nil load balancer attributes", op: "DescribeLoadBalancerAttributes", mode: "nil", text: "describe load balancer attributes returned no output"},
 		{name: "nil load balancers", op: "DescribeLoadBalancers", mode: "nil", text: "describe load balancers returned no output"},
 		{name: "nil listeners", op: "DescribeListeners", mode: "nil", text: "describe listeners returned no output"},
 		{name: "nil target groups", op: "DescribeTargetGroups", mode: "nil", text: "describe target groups returned no output"},
@@ -305,6 +313,18 @@ func happyClient() *fakeALB {
 				{TargetGroupName: aws.String("hook"), TargetType: elbv2types.TargetTypeEnumLambda},
 			},
 		},
+		lbAttributes: map[string][]elbv2types.LoadBalancerAttribute{
+			arnWebLB: {
+				{Key: aws.String("access_logs.s3.enabled"), Value: aws.String("true")},
+				{Key: aws.String("access_logs.s3.bucket"), Value: aws.String(" logs-bucket ")},
+				{Key: aws.String("access_logs.s3.prefix"), Value: aws.String("web")},
+				{Key: aws.String(" deletion_protection.enabled "), Value: aws.String("true")},
+				{Key: aws.String("routing.http.drop_invalid_header_fields.enabled"), Value: aws.String("false")},
+				{Key: aws.String("idle_timeout.timeout_seconds"), Value: aws.String("60")},
+				{Key: aws.String("connection_logs.s3.bucket"), Value: aws.String("")},
+				{Key: aws.String("waf.fail_open.enabled")},
+			},
+		},
 		tags: map[string][]elbv2types.Tag{
 			arnWebLB: {{Key: aws.String("")}, {Key: aws.String("Name"), Value: aws.String("web")}, {Key: aws.String("Empty")}},
 			arnHTTPS: {{Key: aws.String("Name"), Value: aws.String("https")}},
@@ -376,6 +396,8 @@ type fakeALB struct {
 	tgPages       [][]elbv2types.TargetGroup
 	tgPage        int
 	tags          map[string][]elbv2types.Tag
+	lbAttributes  map[string][]elbv2types.LoadBalancerAttribute
+	attributeARNs []string
 }
 
 func (f *fakeALB) gate(op string) error {
@@ -476,6 +498,18 @@ func (f *fakeALB) DescribeTargetGroups(context.Context, *elasticloadbalancingv2.
 		items = pages[idx]
 	}
 	return &elasticloadbalancingv2.DescribeTargetGroupsOutput{TargetGroups: items, NextMarker: f.marker("DescribeTargetGroups", idx, len(pages))}, nil
+}
+
+func (f *fakeALB) DescribeLoadBalancerAttributes(_ context.Context, in *elasticloadbalancingv2.DescribeLoadBalancerAttributesInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeLoadBalancerAttributesOutput, error) {
+	if err := f.gate("DescribeLoadBalancerAttributes"); err != nil {
+		if errors.Is(err, errNil) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	arn := aws.ToString(in.LoadBalancerArn)
+	f.attributeARNs = append(f.attributeARNs, arn)
+	return &elasticloadbalancingv2.DescribeLoadBalancerAttributesOutput{Attributes: f.lbAttributes[arn]}, nil
 }
 
 func (f *fakeALB) DescribeTags(_ context.Context, in *elasticloadbalancingv2.DescribeTagsInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTagsOutput, error) {
@@ -610,6 +644,80 @@ func TestListenerActionInventory(t *testing.T) {
 	for _, want := range []string{"HTTPS", "HTTP_301", "404", "target"} {
 		if !strings.Contains(r.Attributes["default_actions"], want) {
 			t.Fatal(want)
+		}
+	}
+}
+
+func TestDiscoverReadsLoadBalancerAttributesForEachBalancer(t *testing.T) {
+	client := happyClient()
+	if _, err := collect(context.Background(), client, testAccount, testRegion); err != nil {
+		t.Fatalf("collect: unexpected error: %v", err)
+	}
+	// The api load balancer has no ARN, so Discover does not read its attributes.
+	// The network load balancer is not kept, so Discover does not read its attributes.
+	if strings.Join(client.attributeARNs, ",") != arnWebLB {
+		t.Fatalf("attribute calls %v, want %v", client.attributeARNs, []string{arnWebLB})
+	}
+}
+
+func TestLoadBalancerWithoutAttributesKeepsOtherAttributes(t *testing.T) {
+	client := &fakeALB{lbAttributes: map[string][]elbv2types.LoadBalancerAttribute{
+		arnWebLB: {{Key: aws.String("deletion_protection.enabled"), Value: aws.String("false")}},
+	}}
+	got, err := collect(context.Background(), client, testAccount, testRegion)
+	if err != nil {
+		t.Fatalf("collect: unexpected error: %v", err)
+	}
+	lb := got[0]
+	if lb.Type != TypeLoadBalancer || len(lb.Attributes) != 2 || lb.Attributes["type"] != "application" || lb.Attributes["deletion_protection"] != "false" {
+		t.Fatalf("load balancer %#v", lb)
+	}
+	for _, key := range []string{"access_logs_enabled", "access_logs_bucket", "access_logs_prefix", "drop_invalid_header_fields"} {
+		if _, ok := lb.Attributes[key]; ok {
+			t.Fatalf("attribute %s is present without an API value", key)
+		}
+	}
+}
+
+func TestListenerDefaultActionKeys(t *testing.T) {
+	listener := elbv2types.Listener{ListenerArn: aws.String("listener"), Protocol: elbv2types.ProtocolEnumHttp, DefaultActions: []elbv2types.Action{
+		{Type: "redirect", RedirectConfig: &elbv2types.RedirectActionConfig{Protocol: aws.String(" HTTPS "), Port: aws.String("443"), StatusCode: "HTTP_301"}},
+		{Type: "forward", TargetGroupArn: aws.String("target")},
+		{Type: "redirect", RedirectConfig: &elbv2types.RedirectActionConfig{Host: aws.String("example.com")}},
+	}}
+	r, ok := listenerResource(listener, inventory.Resource{}, "", "", nil)
+	if !ok {
+		t.Fatal("listener is not kept")
+	}
+	want := map[string]string{
+		"default_action_count":                  "3",
+		"default_action_1_type":                 "redirect",
+		"default_action_1_redirect_protocol":    "HTTPS",
+		"default_action_1_redirect_port":        "443",
+		"default_action_1_redirect_status_code": "HTTP_301",
+		"default_action_2_type":                 "forward",
+		"default_action_3_type":                 "redirect",
+	}
+	for key, value := range want {
+		if r.Attributes[key] != value {
+			t.Fatalf("attribute %s = %q, want %q\n%#v", key, r.Attributes[key], value, r.Attributes)
+		}
+	}
+	for _, key := range []string{"default_action_2_redirect_protocol", "default_action_3_redirect_protocol", "default_action_3_redirect_port", "default_action_3_redirect_status_code"} {
+		if _, ok := r.Attributes[key]; ok {
+			t.Fatalf("attribute %s is present without an API value", key)
+		}
+	}
+}
+
+func TestListenerWithoutDefaultActionHasNoActionKeys(t *testing.T) {
+	r, ok := listenerResource(elbv2types.Listener{ListenerArn: aws.String("listener")}, inventory.Resource{}, "", "", nil)
+	if !ok {
+		t.Fatal("listener is not kept")
+	}
+	for key := range r.Attributes {
+		if strings.HasPrefix(key, "default_action") {
+			t.Fatalf("attribute %s is present without a default action", key)
 		}
 	}
 }

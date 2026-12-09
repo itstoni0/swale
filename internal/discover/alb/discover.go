@@ -48,6 +48,18 @@ type api interface {
 	DescribeListeners(context.Context, *elasticloadbalancingv2.DescribeListenersInput, ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeListenersOutput, error)
 	DescribeTargetGroups(context.Context, *elasticloadbalancingv2.DescribeTargetGroupsInput, ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetGroupsOutput, error)
 	DescribeTags(context.Context, *elasticloadbalancingv2.DescribeTagsInput, ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTagsOutput, error)
+	DescribeLoadBalancerAttributes(context.Context, *elasticloadbalancingv2.DescribeLoadBalancerAttributesInput, ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeLoadBalancerAttributesOutput, error)
+}
+
+// loadBalancerAttributeKeys maps a load balancer attribute key from the API to an inventory attribute key.
+// Discover keeps only these keys.
+// Discover does not keep an attribute that has an empty value.
+var loadBalancerAttributeKeys = map[string]string{
+	"access_logs.s3.enabled":                          "access_logs_enabled",
+	"access_logs.s3.bucket":                           "access_logs_bucket",
+	"access_logs.s3.prefix":                           "access_logs_prefix",
+	"deletion_protection.enabled":                     "deletion_protection",
+	"routing.http.drop_invalid_header_fields.enabled": "drop_invalid_header_fields",
 }
 
 // Compile-time check: the SDK client implements api.
@@ -60,6 +72,10 @@ var _ api = (*elasticloadbalancingv2.Client)(nil)
 // A load balancer links to its VPC and to each subnet.
 // A listener links to its load balancer, and to the same VPC and subnets.
 // A target group links to its VPC.
+// Discover reads the attributes of each load balancer that has an ARN.
+// The attributes are access logs, deletion protection, and the invalid header drop.
+// A listener stores each default action type in order.
+// A redirect action also stores its protocol, its port, and its status code.
 // The VPC link relation is member_of.
 // The subnet link relation is uses.
 // The VPC ID and the subnet ID are the IDs that network discovery emits.
@@ -142,14 +158,43 @@ func readLoadBalancers(ctx context.Context, client api, account, region string) 
 	if err != nil {
 		return nil, nil, err
 	}
+	sortByID(resources)
 	for i := range resources {
 		resources[i].Tags = tagsFor(tags, tagARN(resources[i], byARN))
-		if _, ok := byARN[resources[i].ARN]; ok {
-			byARN[resources[i].ARN] = resources[i]
+		if _, ok := byARN[resources[i].ARN]; !ok {
+			continue
 		}
+		attrs, err := readLoadBalancerAttributes(ctx, client, resources[i].ARN)
+		if err != nil {
+			return nil, nil, err
+		}
+		for key, value := range attrs {
+			resources[i].Attributes = addString(resources[i].Attributes, key, value)
+		}
+		byARN[resources[i].ARN] = resources[i]
 	}
-	sortByID(resources)
 	return resources, byARN, nil
+}
+
+// readLoadBalancerAttributes reads the attributes of one load balancer.
+// The result holds only the keys in loadBalancerAttributeKeys.
+func readLoadBalancerAttributes(ctx context.Context, client api, arn string) (map[string]string, error) {
+	out, err := client.DescribeLoadBalancerAttributes(ctx, &elasticloadbalancingv2.DescribeLoadBalancerAttributesInput{LoadBalancerArn: aws.String(arn)})
+	if err != nil {
+		return nil, fmt.Errorf("discover load balancers: describe load balancer attributes: %w", err)
+	}
+	if out == nil {
+		return nil, errors.New("discover load balancers: describe load balancer attributes returned no output")
+	}
+	var attrs map[string]string
+	for _, item := range out.Attributes {
+		key, ok := loadBalancerAttributeKeys[strings.TrimSpace(aws.ToString(item.Key))]
+		if !ok {
+			continue
+		}
+		attrs = addString(attrs, key, strings.TrimSpace(aws.ToString(item.Value)))
+	}
+	return attrs, nil
 }
 
 func tagARN(res inventory.Resource, byARN map[string]inventory.Resource) string {
@@ -372,6 +417,7 @@ func listenerResource(item elbv2types.Listener, parent inventory.Resource, accou
 		data, _ := json.Marshal(actions)
 		attrs = addString(attrs, "default_actions", string(data))
 	}
+	attrs = addDefaultActions(attrs, item.DefaultActions)
 	if parent.ID != "" {
 		attrs = addString(attrs, "load_balancer", parent.ID)
 		links := appendLink(nil, network.RelationMemberOf, TypeLoadBalancer, parent.ID)
@@ -380,6 +426,27 @@ func listenerResource(item elbv2types.Listener, parent inventory.Resource, accou
 	}
 	res.Attributes = attrs
 	return res, true
+}
+
+// addDefaultActions stores flat keys for each listener default action.
+// The keys keep the API order.
+// The keys are default_action_count, default_action_N_type, and the redirect keys.
+// The redirect keys are default_action_N_redirect_protocol, default_action_N_redirect_port, and default_action_N_redirect_status_code.
+func addDefaultActions(attrs map[string]string, actions []elbv2types.Action) map[string]string {
+	if len(actions) == 0 {
+		return attrs
+	}
+	attrs = addString(attrs, "default_action_count", strconv.Itoa(len(actions)))
+	for i, action := range actions {
+		prefix := "default_action_" + strconv.Itoa(i+1)
+		attrs = addString(attrs, prefix+"_type", strings.TrimSpace(string(action.Type)))
+		if cfg := action.RedirectConfig; cfg != nil {
+			attrs = addString(attrs, prefix+"_redirect_protocol", strings.TrimSpace(aws.ToString(cfg.Protocol)))
+			attrs = addString(attrs, prefix+"_redirect_port", strings.TrimSpace(aws.ToString(cfg.Port)))
+			attrs = addString(attrs, prefix+"_redirect_status_code", strings.TrimSpace(string(cfg.StatusCode)))
+		}
+	}
+	return attrs
 }
 
 func readTargetGroups(ctx context.Context, client api, account, region string) ([]inventory.Resource, error) {

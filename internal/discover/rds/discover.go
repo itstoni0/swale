@@ -171,6 +171,8 @@ func instanceResource(item rdstypes.DBInstance, account, region string) (invento
 	attrs = addString(attrs, "status", strings.TrimSpace(aws.ToString(item.DBInstanceStatus)))
 	attrs = addString(attrs, "master_username", strings.TrimSpace(aws.ToString(item.MasterUsername)))
 	attrs = addString(attrs, "master_user_secret_status", masterSecretStatus(item.MasterUserSecret))
+	attrs = addString(attrs, "read_replica_source", strings.TrimSpace(aws.ToString(item.ReadReplicaSourceDBInstanceIdentifier)))
+	attrs = addString(attrs, "read_replica_source_cluster", strings.TrimSpace(aws.ToString(item.ReadReplicaSourceDBClusterIdentifier)))
 	attrs = addString(attrs, "availability_zone", strings.TrimSpace(aws.ToString(item.AvailabilityZone)))
 	attrs = addString(attrs, "kms_key_id", strings.TrimSpace(aws.ToString(item.KmsKeyId)))
 	attrs = addEndpoint(attrs, item.Endpoint)
@@ -180,6 +182,8 @@ func instanceResource(item rdstypes.DBInstance, account, region string) (invento
 	attrs = addBool(attrs, "storage_encrypted", item.StorageEncrypted)
 	attrs = addBool(attrs, "multi_az", item.MultiAZ)
 	attrs = addBool(attrs, "deletion_protection", item.DeletionProtection)
+	attrs = addBool(attrs, "auto_minor_version_upgrade", item.AutoMinorVersionUpgrade)
+	attrs = addBool(attrs, "iam_database_authentication_enabled", item.IAMDatabaseAuthenticationEnabled)
 	attrs = addList(attrs, "security_group", securityGroupIDs(item.VpcSecurityGroups))
 	if item.DBSubnetGroup != nil {
 		attrs = addString(attrs, "db_subnet_group", strings.TrimSpace(aws.ToString(item.DBSubnetGroup.DBSubnetGroupName)))

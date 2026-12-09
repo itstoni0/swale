@@ -114,3 +114,73 @@ Each check uses attributes that load balancer discovery stores.
 - Fail: The linked subnets use one Availability Zone.
 - Fail: The load balancer has no subnet link.
 - Fail: A linked subnet has an empty availability_zone value.
+
+## SWL-ALB-006
+
+- ID: SWL-ALB-006
+- Severity: medium
+- Statement: An HTTP listener redirects each request to HTTPS.
+- Reason: A redirect stops web traffic in plain text.
+- Source: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/rule-action-types.html
+
+### Check
+
+- Resource type: aws_lb_listener
+- Attribute keys: protocol
+- Attribute keys: default_action_N_type
+- Attribute keys: default_action_N_redirect_protocol
+- Skip: The check does not apply when protocol is not HTTP.
+- Pass: One default_action_N_type value is redirect.
+- Pass: The default_action_N_redirect_protocol value for that action is HTTPS.
+- Fail: No default action meets every pass line.
+- Fail: The listener has no default action keys.
+
+## SWL-ALB-007
+
+- ID: SWL-ALB-007
+- Severity: medium
+- Statement: A load balancer writes access logs to an S3 bucket.
+- Reason: Access logs record each request for audit and incident review.
+- Source: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/enable-access-logging.html
+
+### Check
+
+- Resource type: aws_lb
+- Attribute keys: access_logs_enabled
+- Attribute keys: access_logs_bucket
+- Pass: The access_logs_enabled value is true.
+- Pass: The access_logs_bucket value is not empty.
+- Fail: The access_logs_enabled value is false.
+- Fail: A key is absent.
+
+## SWL-ALB-008
+
+- ID: SWL-ALB-008
+- Severity: medium
+- Statement: Deletion protection is on for a load balancer.
+- Reason: The guard blocks an accidental deletion of the load balancer.
+- Source: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html
+
+### Check
+
+- Resource type: aws_lb
+- Attribute keys: deletion_protection
+- Pass: The value is true.
+- Fail: The value is false.
+- Fail: The key is absent.
+
+## SWL-ALB-009
+
+- ID: SWL-ALB-009
+- Severity: medium
+- Statement: A load balancer drops HTTP header fields that are not valid.
+- Reason: Header fields that are not valid can carry a request smuggling attack.
+- Source: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html
+
+### Check
+
+- Resource type: aws_lb
+- Attribute keys: drop_invalid_header_fields
+- Pass: The value is true.
+- Fail: The value is false.
+- Fail: The key is absent.
