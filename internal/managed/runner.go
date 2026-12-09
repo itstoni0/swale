@@ -11,10 +11,17 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
-// ErrNotAllowlisted reports that the command is not a read-only command.
-var ErrNotAllowlisted = errors.New("command is not allowlisted")
+// These errors tell why the runner refused a command.
+var (
+	// ErrNotAllowlisted reports that the command is not a read-only command.
+	ErrNotAllowlisted = errors.New("command is not allowlisted")
+
+	// ErrInvalidProfile reports that the state profile name has a space or a control character.
+	ErrInvalidProfile = errors.New("state profile name is not valid")
+)
 
 // Runner runs one command and returns stdout.
 // dir is the directory for the command.
@@ -26,13 +33,25 @@ type Runner interface {
 
 // ExecRunner runs an allowlisted command.
 // ExecRunner gives the command a clean environment.
-type ExecRunner struct{}
+// The environment never holds the discovery credentials.
+//
+// StateProfile is the name of the AWS profile that reads remote state.
+// ExecRunner gives the profile only to a state-read command: `show -json` and `state pull`.
+// `terragrunt find --json` does not get the profile.
+// An empty StateProfile gives no AWS credentials to any command.
+type ExecRunner struct {
+	StateProfile string
+}
 
 // Run runs one allowlisted command in dir.
 // Run returns the command stdout.
 // Run returns an error when the command is not allowlisted.
-func (ExecRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
+// Run returns an error when StateProfile is not a valid profile name.
+func (r ExecRunner) Run(ctx context.Context, dir string, name string, args ...string) ([]byte, error) {
 	if err := allow(name, args); err != nil {
+		return nil, fmt.Errorf("run command: %w", err)
+	}
+	if err := CheckProfile(r.StateProfile); err != nil {
 		return nil, fmt.Errorf("run command: %w", err)
 	}
 	if ctx == nil {
@@ -41,6 +60,9 @@ func (ExecRunner) Run(ctx context.Context, dir string, name string, args ...stri
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = commandEnv()
+	if r.StateProfile != "" && stateRead(args) {
+		cmd.Env = stateEnv(cmd.Env, r.StateProfile)
+	}
 	// The command uses its own process group.
 	// Cancel stops that process group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -86,9 +108,30 @@ func allow(name string, args []string) error {
 	return fmt.Errorf("%w: %s %s", ErrNotAllowlisted, base, strings.Join(args, " "))
 }
 
+// stateRead reports whether args is a state-read command: `show -json` or `state pull`.
+// The caller checks the allowlist first.
+func stateRead(args []string) bool {
+	return args[0] == "show" || args[0] == "state"
+}
+
+// CheckProfile returns an error when name is not a valid state profile name.
+// An empty name is valid and means no state profile.
+// A valid name has no space and no control character.
+func CheckProfile(name string) error {
+	for _, r := range name {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return fmt.Errorf("%w: %q", ErrInvalidProfile, name)
+		}
+	}
+	return nil
+}
+
 // commandEnv returns the environment for a read command.
 // commandEnv sets PATH, HOME, and the Terraform automation flags.
 // commandEnv sets the AWS credential files to /dev/null.
+// commandEnv turns off the Terragrunt backend bootstrap, so that Terragrunt does not create a bucket or a lock table.
+// commandEnv turns off the state lock of the automatic `terraform init`.
+// `show -json` and `state pull` take no lock.
 func commandEnv() []string {
 	return []string{
 		"PATH=" + os.Getenv("PATH"),
@@ -101,5 +144,30 @@ func commandEnv() []string {
 		"AWS_EC2_METADATA_DISABLED=true",
 		"AWS_CONFIG_FILE=/dev/null",
 		"AWS_SHARED_CREDENTIALS_FILE=/dev/null",
+		"TG_BACKEND_BOOTSTRAP=false",
+		"TF_CLI_ARGS_init=-lock=false",
 	}
+}
+
+// stateEnv returns env with the AWS settings of a state-read command.
+// stateEnv sets AWS_PROFILE to profile.
+// stateEnv uses the AWS config file and the credentials file of the Swale process.
+// When the Swale process does not set a file or sets it to empty text, the AWS default file under HOME applies.
+// stateEnv does not copy an AWS access key, a session token, or another AWS variable.
+func stateEnv(env []string, profile string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "AWS_CONFIG_FILE" || key == "AWS_SHARED_CREDENTIALS_FILE" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "AWS_PROFILE="+profile)
+	for _, key := range []string{"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"} {
+		if value := os.Getenv(key); value != "" {
+			out = append(out, key+"="+value)
+		}
+	}
+	return out
 }

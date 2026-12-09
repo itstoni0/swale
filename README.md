@@ -7,6 +7,7 @@ Swale writes your Terragrunt units and stacks for you, using modules from whatev
 Install the Go version in `go.mod`, Terraform, Terragrunt, the AWS CLI, and jq.
 From this checkout run `go install ./cmd/swale` and add the Go bin directory to PATH.
 For AWS discovery, configure a role with the [read-only IAM policy](docs/iam-read-only-policy.md).
+To read remote Terraform state, configure a separate profile with the [state-read IAM policy](docs/iam-state-read-policy.md).
 
 For a local example, install [AWS Emulator](docs/aws-emulator.md) version 1.0.385.
 Start it in a separate terminal with `aws-emulator --telemetry off --auth off`.
@@ -24,6 +25,11 @@ The script then discovers the fixtures, checks the sample repository, grades the
 Each plan must show only imports.
 The unit for the first bucket also imports the versioning, the public access block, and the bucket policy.
 The ECS cluster plan can also create one `time_sleep` resource, which makes no AWS call.
+The script also adds two sample units that keep their state in an S3 backend in the emulator.
+One unit uses the S3 lock file, and the other unit uses a DynamoDB lock table.
+Each unit manages one bucket.
+A scan without a state profile must fail and name both units.
+A scan with a state profile must mark both buckets as managed and must not change the state bucket or the lock table.
 
 ```sh
 work=$(mktemp -d)
@@ -39,6 +45,19 @@ swale discover -repo /path/to/terragrunt/repo -dir "$work"
 swale report -dir "$work"
 swale generate -dir "$work"
 ```
+
+When the repository keeps state in an S3 backend, add `-state-profile` with the name of the state-read profile.
+
+```sh
+swale discover -repo /path/to/terragrunt/repo -dir "$work" -state-profile swale-state
+```
+
+Only `show -json` and `state pull` get this profile.
+Swale never gives the discovery credentials to Terragrunt.
+Without `-state-profile`, Swale reads only local state.
+When Swale cannot read the state of a unit, the scan fails, writes nothing, and names each unit that it could not read.
+`swale watch` and `swale mcp` also accept `-state-profile`.
+Refer to the [state-read IAM policy](docs/iam-state-read-policy.md).
 
 `swale discover` writes the resources to a versioned inventory store in the `inventory` directory of the output directory.
 Each later `swale discover` appends a version only for a resource that changed.

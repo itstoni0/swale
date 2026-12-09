@@ -7,6 +7,8 @@
 # The other bucket has none of these.
 # One more fixture is a new VPC with no Name tag and with its default resources.
 # Each generated unit must plan only its import.
+# Two sample units keep their state in an S3 backend.
+# Swale reads that state only through a separate state profile.
 set -euo pipefail
 out="${1:?supply a new output directory}"
 mkdir -p "$out"
@@ -27,6 +29,60 @@ cat >"$out/repo/modules/empty/fixture.tf.json" <<'JSON'
 JSON
 for unit in subnet vpc; do
   (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
+done
+
+# Two sample units keep their state in an S3 backend in the emulator.
+# The remote unit uses the S3 lock file.
+# The remote-dynamodb unit uses a DynamoDB lock table, so the state read also reads the state digest.
+# Each unit manages one bucket.
+# This setup applies with the fixture credentials, not with Swale.
+state_bucket=swale-roundtrip-state
+state_table=swale-roundtrip-lock
+aws --endpoint-url "$endpoint" s3api create-bucket --bucket "$state_bucket" >/dev/null
+aws --endpoint-url "$endpoint" dynamodb create-table --table-name "$state_table" \
+  --attribute-definitions AttributeName=LockID,AttributeType=S --key-schema AttributeName=LockID,KeyType=HASH \
+  --billing-mode PAY_PER_REQUEST >/dev/null
+remote_units=(remote remote-dynamodb)
+for unit in "${remote_units[@]}"; do
+  mkdir -p "$out/repo/modules/$unit" "$out/repo/live/$unit"
+  # The provider settings are for the emulator only. See the note on S3 Control below.
+  cat >"$out/repo/modules/$unit/main.tf.json" <<JSON
+{
+  "terraform": {"required_providers": {"aws": {"source": "hashicorp/aws", "version": "6.75.0"}}},
+  "provider": {"aws": {"skip_credentials_validation": true, "skip_requesting_account_id": true}},
+  "resource": {"aws_s3_bucket": {"this": {"bucket": "swale-roundtrip-$unit"}}}
+}
+JSON
+  lock='use_lockfile = true'
+  if [ "$unit" = remote-dynamodb ]; then
+    lock="dynamodb_table = \"$state_table\""
+  fi
+  cat >"$out/repo/live/$unit/terragrunt.hcl" <<HCL
+remote_state {
+  backend = "s3"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    bucket                      = "$state_bucket"
+    key                         = "$unit/terraform.tfstate"
+    region                      = "us-east-1"
+    $lock
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_requesting_account_id  = true
+    skip_metadata_api_check     = true
+  }
+}
+
+terraform {
+  source = "../../modules/$unit"
+}
+HCL
+  (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
+  # Remove the local Terraform data, so that Swale reads the state as from a new clone.
+  rm -rf "$out/repo/live/$unit/.terragrunt-cache"
 done
 vpc="$(aws --endpoint-url "$endpoint" ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
 ids=()
@@ -145,7 +201,64 @@ aws --endpoint-url "$endpoint" ecs create-service --cluster "$ecs_name" --servic
   --deployment-configuration minimumHealthyPercent=50,maximumPercent=150 \
   --network-configuration "awsvpcConfiguration={subnets=[${zoned[0]}],assignPublicIp=DISABLED}" >/dev/null
 
-"$out/swale" discover -repo "$out/repo/live" -dir "$out"
+# Without a state profile, Swale gives Terragrunt no AWS credentials.
+# The scan must fail, name each S3 backend unit, and write nothing.
+if "$out/swale" discover -repo "$out/repo/live" -dir "$out" >/dev/null 2>"$out/discover-no-profile.err"; then
+  echo "discover without a state profile did not fail." >&2
+  exit 1
+fi
+cat "$out/discover-no-profile.err" >&2
+for want in "state could not be read for 2 units: remote, remote-dynamodb" "no -state-profile was given"; do
+  if ! grep -qF -- "$want" "$out/discover-no-profile.err"; then
+    echo "discover without a state profile did not report: $want" >&2
+    exit 1
+  fi
+done
+if [ "$("$out/swale" list -dir "$out" | jq '.resources | length')" != 0 ]; then
+  echo "discover without a state profile wrote resources." >&2
+  exit 1
+fi
+
+# The state profile is in a separate config file.
+# Discovery uses the fixture credentials in the environment, and it has no default profile in this file.
+# Swale gives only this profile to the state-read commands.
+# The emulator accepts the test keys. The keys are not a secret.
+state_config="$out/aws-state-config"
+cat >"$state_config" <<INI
+[profile swale-state]
+region = us-east-1
+endpoint_url = $endpoint
+ca_bundle = $AWS_CA_BUNDLE
+aws_access_key_id = test
+aws_secret_access_key = test
+INI
+
+# state_snapshot prints the state objects, the lock table items, and the bucket names.
+# The state read must not change them.
+state_snapshot() {
+  aws --endpoint-url "$endpoint" s3api list-objects-v2 --bucket "$state_bucket" \
+    --query 'Contents[].[Key,ETag,Size]' --output text
+  aws --endpoint-url "$endpoint" dynamodb scan --table-name "$state_table" --output json | jq -S '.Items'
+  aws --endpoint-url "$endpoint" s3api list-buckets --query 'Buckets[].Name' --output text
+}
+state_snapshot >"$out/state-before.txt"
+AWS_CONFIG_FILE="$state_config" "$out/swale" discover -repo "$out/repo/live" -dir "$out" -state-profile swale-state
+state_snapshot >"$out/state-after.txt"
+if ! diff -u "$out/state-before.txt" "$out/state-after.txt" >&2; then
+  echo "The state read changed the state bucket, the lock table, or the bucket list." >&2
+  exit 1
+fi
+if grep -qF .tflock "$out/state-after.txt"; then
+  echo "The state read left a lock file." >&2
+  exit 1
+fi
+for unit in "${remote_units[@]}"; do
+  status="$("$out/swale" show -dir "$out" -id "aws_s3_bucket/swale-roundtrip-$unit" | jq -r '.resource.managed')"
+  if [ "$status" != managed ]; then
+    echo "The bucket of the S3 backend unit $unit is $status, not managed." >&2
+    exit 1
+  fi
+done
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
 

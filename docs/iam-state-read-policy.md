@@ -1,0 +1,121 @@
+# State-read IAM policy
+
+This document gives the IAM policy for the state read.
+Swale reads the Terraform state of each unit to mark a resource as managed.
+A unit with an S3 backend keeps its state in an S3 bucket.
+
+The state read uses a separate AWS profile.
+Do not use the discovery principal for the state read.
+The [discovery policy](iam-read-only-policy.md) does not allow `s3:GetObject`, and it must not.
+Attach this policy to a different IAM principal, for example a role that only reads state.
+
+## How Swale uses the profile
+
+Give the profile name with `-state-profile` on `swale discover`, `swale watch`, or `swale mcp`.
+
+```sh
+swale discover -repo /path/to/terragrunt/repo -dir "$work" -state-profile swale-state
+```
+
+Swale runs only these commands in the repository:
+
+- `terragrunt find --json`
+- `terragrunt show -json` and `terraform show -json`
+- `terragrunt state pull` and `terraform state pull`
+
+Swale refuses every other command.
+Only `show -json` and `state pull` get the state profile.
+`terragrunt find --json` gets no AWS credentials.
+
+The command environment holds `AWS_PROFILE` with the profile name.
+It also holds `AWS_CONFIG_FILE` and `AWS_SHARED_CREDENTIALS_FILE` when the Swale process sets them.
+Otherwise the AWS default files under the home directory apply.
+The environment never holds the discovery credentials, for example `AWS_ACCESS_KEY_ID`, `AWS_SESSION_TOKEN`, or the discovery `AWS_PROFILE`.
+Swale does not copy other AWS variables, such as `AWS_REGION` or `AWS_ENDPOINT_URL`.
+Put each setting that the state read needs in the profile, for example `role_arn` and `source_profile`.
+The instance metadata service is off for these commands.
+
+Swale stores no profile and no credential.
+
+## When you give no state profile
+
+Without `-state-profile`, Swale gives Terragrunt no AWS credentials.
+A unit with local state still works.
+A unit with an S3 backend fails.
+The scan then fails and writes nothing to the inventory store.
+The error names each unit that Swale could not read, and it tells that remote state was not read.
+
+## No backend bootstrap, no lock, no state write
+
+Swale makes these settings for each command:
+
+- `TG_BACKEND_BOOTSTRAP=false`, so that Terragrunt does not create a state bucket or a lock table.
+  Terragrunt 1.2.4 does not bootstrap a backend by default.
+  The setting makes sure that a different default does not change this.
+- `TF_CLI_ARGS_init=-lock=false`, so that the automatic `terraform init` takes no state lock.
+- `TF_INPUT=0`, so that `terraform init` cannot ask to migrate state.
+  A changed backend configuration makes `init` fail.
+
+`show -json` and `state pull` take no lock and write no state.
+The policy below grants no write action.
+IAM thus refuses a write also if a future Terraform or Terragrunt release tries one.
+
+The `roundtrip` CI job checks this with Terraform 1.13.5 and Terragrunt 1.2.4 against AWS Emulator.
+The job removes the local Terraform data of each S3 backend unit before the scan.
+The scan thus also runs the automatic `terraform init`, as in a new clone.
+After the scan, the job compares the state objects, the lock table items, and the bucket list with the values before the scan.
+They must not change, and no `.tflock` object can exist.
+
+The automatic `terraform init` writes local files in the unit directory.
+These are `.terragrunt-cache` and `.terraform.lock.hcl`.
+They are not state.
+
+## AWS calls
+
+With Terraform 1.13.5 and Terragrunt 1.2.4, a state read makes only these AWS calls:
+
+| Call | IAM action | When |
+| --- | --- | --- |
+| S3 ListObjectsV2 | `s3:ListBucket` | Always. Terraform lists the workspaces. |
+| S3 HeadObject | `s3:GetObject` | Always. |
+| S3 GetObject | `s3:GetObject` | Always. |
+| DynamoDB GetItem | `dynamodb:GetItem` | Only when the backend has `dynamodb_table`. Terraform reads the state digest. |
+
+A backend with `use_lockfile = true` makes no lock call for a read.
+
+## Policy
+
+Replace `STATE_BUCKET` with the state bucket name.
+When the backends use `dynamodb_table`, replace `REGION`, `ACCOUNT_ID`, and `LOCK_TABLE`.
+Otherwise remove the `StateDigestRead` statement.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StateList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::STATE_BUCKET"
+    },
+    {
+      "Sid": "StateRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::STATE_BUCKET/*"
+    },
+    {
+      "Sid": "StateDigestRead",
+      "Effect": "Allow",
+      "Action": "dynamodb:GetItem",
+      "Resource": "arn:aws:dynamodb:REGION:ACCOUNT_ID:table/LOCK_TABLE"
+    }
+  ]
+}
+```
+
+The policy does not allow `s3:PutObject`, `s3:DeleteObject`, `dynamodb:PutItem`, `dynamodb:DeleteItem`, `s3:CreateBucket`, or `dynamodb:CreateTable`.
+
+When the state bucket uses SSE-KMS with a customer managed key, the principal also needs `kms:Decrypt` on that key.
+To read fewer objects, replace `STATE_BUCKET/*` with the state key prefixes of your units.

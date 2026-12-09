@@ -297,3 +297,190 @@ func TestExecRunnerHonorsContext(t *testing.T) {
 		t.Fatalf("context did not stop the command, elapsed %s, err %v", elapsed, err)
 	}
 }
+
+// envProbe installs terraform and terragrunt scripts that record their environment.
+// Each run appends one line per variable to the file that envProbe returns.
+// A variable that is not set shows as <unset>.
+func envProbe(t *testing.T) (work, envFile string) {
+	t.Helper()
+	bin := t.TempDir()
+	work = t.TempDir()
+	envFile = filepath.Join(work, "env.txt")
+	vars := []string{
+		"AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+		"AWS_EC2_METADATA_DISABLED", "TG_BACKEND_BOOTSTRAP", "TF_CLI_ARGS_init",
+	}
+	script := "#!/bin/sh\n"
+	for _, name := range vars {
+		script += "printf '%s\\n' \"" + name + "=${" + name + "-<unset>}\" >> " + shellQuote(t, envFile) + "\n"
+	}
+	writeScript(t, filepath.Join(bin, "terraform"), script)
+	writeScript(t, filepath.Join(bin, "terragrunt"), script)
+	t.Setenv("PATH", bin)
+	return work, envFile
+}
+
+// runProbe runs one command and returns the environment that the command saw.
+func runProbe(t *testing.T, runner managed.ExecRunner, work, envFile, name string, args ...string) string {
+	t.Helper()
+	if err := os.Remove(envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(context.Background(), work, name, args...); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// setDiscoveryEnv sets the discovery credentials and the user AWS files in the Swale environment.
+func setDiscoveryEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("AWS_ACCESS_KEY_ID", "discovery-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "discovery-secret")
+	t.Setenv("AWS_SESSION_TOKEN", "discovery-token")
+	t.Setenv("AWS_PROFILE", "discovery-profile")
+	t.Setenv("AWS_CONFIG_FILE", "/user/aws/config")
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", "/user/aws/credentials")
+}
+
+func assertLines(t *testing.T, env string, want []string) {
+	t.Helper()
+	for _, line := range want {
+		if !strings.Contains(env, line+"\n") {
+			t.Fatalf("environment lacks %q\n%s", line, env)
+		}
+	}
+	for _, secret := range []string{"discovery-key", "discovery-secret", "discovery-token", "discovery-profile"} {
+		if strings.Contains(env, secret) {
+			t.Fatalf("environment contains %q\n%s", secret, env)
+		}
+	}
+}
+
+func TestExecRunnerGivesStateProfileOnlyToStateRead(t *testing.T) {
+	work, envFile := envProbe(t)
+	setDiscoveryEnv(t)
+	runner := managed.ExecRunner{StateProfile: "state-reader"}
+
+	stateRead := []struct {
+		name string
+		args []string
+	}{
+		{name: "terragrunt", args: []string{"show", "-json"}},
+		{name: "terragrunt", args: []string{"state", "pull"}},
+		{name: "terraform", args: []string{"show", "-json"}},
+		{name: "terraform", args: []string{"state", "pull"}},
+	}
+	for _, tc := range stateRead {
+		t.Run(commandLine(tc.name, tc.args), func(t *testing.T) {
+			env := runProbe(t, runner, work, envFile, tc.name, tc.args...)
+			assertLines(t, env, []string{
+				"AWS_PROFILE=state-reader",
+				"AWS_CONFIG_FILE=/user/aws/config",
+				"AWS_SHARED_CREDENTIALS_FILE=/user/aws/credentials",
+				"AWS_ACCESS_KEY_ID=<unset>",
+				"AWS_SECRET_ACCESS_KEY=<unset>",
+				"AWS_SESSION_TOKEN=<unset>",
+				"AWS_EC2_METADATA_DISABLED=true",
+				"TG_BACKEND_BOOTSTRAP=false",
+				"TF_CLI_ARGS_init=-lock=false",
+			})
+		})
+	}
+
+	t.Run("terragrunt find --json", func(t *testing.T) {
+		env := runProbe(t, runner, work, envFile, "terragrunt", "find", "--json")
+		assertLines(t, env, []string{
+			"AWS_PROFILE=<unset>",
+			"AWS_CONFIG_FILE=/dev/null",
+			"AWS_SHARED_CREDENTIALS_FILE=/dev/null",
+			"AWS_ACCESS_KEY_ID=<unset>",
+			"TG_BACKEND_BOOTSTRAP=false",
+			"TF_CLI_ARGS_init=-lock=false",
+		})
+	})
+
+	refused := [][]string{
+		{"terragrunt", "apply"},
+		{"terragrunt", "init"},
+		{"terragrunt", "plan"},
+		{"terragrunt", "state", "push", "state.json"},
+		{"terragrunt", "force-unlock", "lock"},
+		{"terraform", "init"},
+		{"terraform", "show"},
+		{"aws", "s3", "cp", "s3://bucket/key", "-"},
+	}
+	for _, cmd := range refused {
+		t.Run("refused "+commandLine(cmd[0], cmd[1:]), func(t *testing.T) {
+			if err := os.Remove(envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			_, err := runner.Run(context.Background(), work, cmd[0], cmd[1:]...)
+			if !errors.Is(err, managed.ErrNotAllowlisted) {
+				t.Fatalf("error %v, want %v", err, managed.ErrNotAllowlisted)
+			}
+			sentinelAbsent(t, envFile)
+		})
+	}
+}
+
+func TestExecRunnerStateProfileUsesDefaultAWSFiles(t *testing.T) {
+	work, envFile := envProbe(t)
+	setDiscoveryEnv(t)
+	if err := os.Unsetenv("AWS_CONFIG_FILE"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Unsetenv("AWS_SHARED_CREDENTIALS_FILE"); err != nil {
+		t.Fatal(err)
+	}
+	env := runProbe(t, managed.ExecRunner{StateProfile: "state-reader"}, work, envFile, "terragrunt", "show", "-json")
+	assertLines(t, env, []string{
+		"AWS_PROFILE=state-reader",
+		"AWS_CONFIG_FILE=<unset>",
+		"AWS_SHARED_CREDENTIALS_FILE=<unset>",
+	})
+}
+
+func TestExecRunnerWithoutStateProfileHidesCredentials(t *testing.T) {
+	work, envFile := envProbe(t)
+	setDiscoveryEnv(t)
+	for _, args := range [][]string{{"show", "-json"}, {"state", "pull"}, {"find", "--json"}} {
+		env := runProbe(t, managed.ExecRunner{}, work, envFile, "terragrunt", args...)
+		assertLines(t, env, []string{
+			"AWS_PROFILE=<unset>",
+			"AWS_CONFIG_FILE=/dev/null",
+			"AWS_SHARED_CREDENTIALS_FILE=/dev/null",
+			"TG_BACKEND_BOOTSTRAP=false",
+			"TF_CLI_ARGS_init=-lock=false",
+		})
+	}
+}
+
+func TestExecRunnerRejectsInvalidStateProfile(t *testing.T) {
+	_, work, sentinel := installPair(t, "")
+	for _, profile := range []string{" ", " state", "state ", "state reader", "state\treader", "state\nreader", "state\x00", "state\x7f"} {
+		t.Run(strings.ToValidUTF8(profile, "?"), func(t *testing.T) {
+			_, err := managed.ExecRunner{StateProfile: profile}.Run(context.Background(), work, "terragrunt", "show", "-json")
+			if !errors.Is(err, managed.ErrInvalidProfile) {
+				t.Fatalf("error %v, want %v", err, managed.ErrInvalidProfile)
+			}
+			sentinelAbsent(t, sentinel)
+		})
+	}
+}
+
+func TestCheckProfile(t *testing.T) {
+	for _, profile := range []string{"", "state-reader", "org/state.reader@prod", "a=b"} {
+		if err := managed.CheckProfile(profile); err != nil {
+			t.Fatalf("CheckProfile(%q) = %v", profile, err)
+		}
+	}
+	if err := managed.CheckProfile("two words"); !errors.Is(err, managed.ErrInvalidProfile) || !strings.Contains(err.Error(), `"two words"`) {
+		t.Fatalf("CheckProfile error = %v", err)
+	}
+}

@@ -26,6 +26,30 @@ var (
 	ErrStateUnread  = errors.New("state could not be read")
 )
 
+// UnreadError names the units whose state Mark could not read.
+// Units holds each unit path relative to the repository root, with slashes, in sorted order.
+// The repository root itself is ".".
+// Err holds one error for each unit.
+// An UnreadError matches ErrStateUnread.
+type UnreadError struct {
+	Units []string
+	Err   error
+}
+
+// Error names the number of units, each unit, and the cause.
+func (e *UnreadError) Error() string {
+	noun := "units"
+	if len(e.Units) == 1 {
+		noun = "unit"
+	}
+	return fmt.Sprintf("%s for %d %s: %s: %v", ErrStateUnread, len(e.Units), noun, strings.Join(e.Units, ", "), e.Err)
+}
+
+// Unwrap returns ErrStateUnread and the cause.
+func (e *UnreadError) Unwrap() []error {
+	return []error{ErrStateUnread, e.Err}
+}
+
 // Mark sets Managed on each resource in inv.
 // Mark reads Terragrunt units under root.
 // Mark returns a new resource list.
@@ -34,6 +58,7 @@ var (
 // A resource is unmanaged when every unit state was read and the ID and the ARN are absent from state.
 // A resource is unknown when it has no ID and no ARN.
 // A resource is unknown when a unit state could not be read and the resource did not match other state.
+// When a unit state could not be read, the error is an *UnreadError that names each such unit.
 func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory) (inventory.Inventory, error) {
 	if run == nil {
 		return inv, fmt.Errorf("mark resources: %w", ErrNilRunner)
@@ -72,6 +97,7 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 
 	known := make(map[string]struct{})
 	var unread error
+	var units []string
 	for _, dir := range dirs {
 		showOut, runErr := run.Run(ctx, dir, "terragrunt", "show", "-json")
 		if runErr == nil {
@@ -85,10 +111,12 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 			runErr = parseErr
 		}
 		unread = errors.Join(unread, fmt.Errorf("show %s: %w", dir, runErr))
+		units = append(units, relUnit(root, dir))
 	}
 	assign(out.Resources, known, unread != nil)
 	if unread != nil {
-		return out, fmt.Errorf("mark resources: %w: %w", ErrStateUnread, unread)
+		slices.Sort(units)
+		return out, fmt.Errorf("mark resources: %w", &UnreadError{Units: units, Err: unread})
 	}
 	return out, nil
 }
@@ -148,6 +176,15 @@ func unitDir(root, rel string) (string, error) {
 		return "", fmt.Errorf("unit path %q escapes the repository", rel)
 	}
 	return full, nil
+}
+
+// relUnit returns dir relative to root, with slashes.
+// unitDir makes sure that dir is root or is under root.
+func relUnit(root, dir string) string {
+	if dir == root {
+		return "."
+	}
+	return filepath.ToSlash(strings.TrimPrefix(dir, root+string(filepath.Separator)))
 }
 
 // showDocument is the JSON document from `terraform show -json`.
