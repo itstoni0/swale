@@ -124,7 +124,7 @@ Each check uses attributes that network discovery stores.
 - Fail: An ingress entry with source `0.0.0.0/0` or `::/0` includes a database port.
 - Fail: The ingress_rule_count key is absent or is not a whole number.
 - Fail: An ingress entry up to the count has no source.
-- Note: The database ports are 1433, 1521, 3306, 5432, 6379, and 27017.
+- Note: The database ports are 1433, 1521, 3306, 5432, 5439, 6379, 9200, 11211, and 27017.
 - Note: Protocol tcp or 6 uses the port range.
 - Note: Protocol -1 includes all ports.
 - Note: A tcp entry with no from_port or no to_port includes all ports.
@@ -208,7 +208,7 @@ Each check uses attributes that network discovery stores.
 ## SWL-NET-010
 
 - ID: SWL-NET-010
-- Severity: medium
+- Severity: low
 - Statement: A VPC has DNS host names and DNS support on.
 - Reason: Private DNS names for VPC endpoints and private hosted zones need both settings.
 - Source: https://docs.aws.amazon.com/vpc/latest/userguide/AmazonDNS-concepts.html

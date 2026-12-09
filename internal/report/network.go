@@ -10,8 +10,8 @@ import (
 )
 
 // databasePorts are the ports of SWL-NET-006.
-// The ports are SQL Server, Oracle, MySQL, PostgreSQL, Redis, and MongoDB.
-var databasePorts = []int{1433, 1521, 3306, 5432, 6379, 27017}
+// The ports are SQL Server, Oracle, MySQL, PostgreSQL, Redshift, Redis, OpenSearch, Memcached, and MongoDB.
+var databasePorts = []int{1433, 1521, 3306, 5432, 5439, 6379, 9200, 11211, 27017}
 
 // adminPorts are the ports of SWL-NET-007.
 // The ports are SSH and the Remote Desktop Protocol.

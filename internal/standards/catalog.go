@@ -52,7 +52,7 @@ var rules = []Rule{
 	{ID: "SWL-NET-007", Area: AreaNetwork, Severity: High},
 	{ID: "SWL-NET-008", Area: AreaNetwork, Severity: High},
 	{ID: "SWL-NET-009", Area: AreaNetwork, Severity: Medium},
-	{ID: "SWL-NET-010", Area: AreaNetwork, Severity: Medium},
+	{ID: "SWL-NET-010", Area: AreaNetwork, Severity: Low},
 	{ID: "SWL-NET-011", Area: AreaNetwork, Severity: Medium},
 	{ID: "SWL-S3-001", Area: AreaS3, Severity: Critical},
 	{ID: "SWL-S3-002", Area: AreaS3, Severity: High},

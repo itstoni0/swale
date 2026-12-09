@@ -39,6 +39,10 @@ func TestOpenIngressEdges(t *testing.T) {
 		{"tcp with no to port", "SWL-NET-007", entry("tcp", "80", "", "0.0.0.0/0"), true},
 		{"range includes the port", "SWL-NET-007", entry("tcp", "3000", "4000", "0.0.0.0/0"), true},
 		{"range below the port", "SWL-NET-006", entry("tcp", "1", "1432", "0.0.0.0/0"), false},
+		{"Redshift port", "SWL-NET-006", entry("tcp", "5439", "5439", "0.0.0.0/0"), true},
+		{"OpenSearch port", "SWL-NET-006", entry("tcp", "9200", "9200", "::/0"), true},
+		{"Memcached port", "SWL-NET-006", entry("tcp", "11211", "11211", "0.0.0.0/0"), true},
+		{"port between two database ports", "SWL-NET-006", entry("tcp", "9201", "11210", "0.0.0.0/0"), false},
 		{"web port is not an admin port", "SWL-NET-007", entry("tcp", "443", "443", "::/0"), false},
 		{"second entry fails", "SWL-NET-007", attrs{
 			"ingress_rule_count": "2",
