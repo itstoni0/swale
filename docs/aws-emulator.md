@@ -27,7 +27,7 @@ The emulator serves HTTPS with a self-signed certificate.
 The script `scripts/emulator-smoke.sh` runs the smoke check.
 The smoke check runs `aws sts get-caller-identity` and `aws ec2 describe-vpcs`.
 Both calls are read-only.
-The job also runs `go test -tags emulator -p 1 -count=1 -timeout 300s ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/discover/ecs/ ./internal/discover/alb/ ./internal/discover/rds/ ./internal/startup/`.
+The job also runs `go test -tags emulator -p 1 -count=1 -timeout 300s ./internal/awsread/ ./internal/discover/network/ ./internal/discover/s3/ ./internal/discover/iam/ ./internal/discover/ecs/ ./internal/discover/alb/ ./internal/discover/rds/ ./internal/scan/`.
 The packages share one emulator.
 The test runs one package at a time.
 The awsread test calls `sts:GetCallerIdentity` through the AWS SDK for Go v2.
