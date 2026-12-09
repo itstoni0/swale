@@ -163,7 +163,7 @@ func TestDiscoverRoles(t *testing.T) {
 			"swale-app/app-a":          docAllow,
 		},
 	}
-	got, err := collect(context.Background(), fake, testAccount, "  "+testRegion+"  ")
+	got, err := collect(context.Background(), fake, testAccount)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestDiscoverRoles(t *testing.T) {
 	if attr(linked, "out_of_scope") != "true" || attr(linked, "trust_policy") != docAllow || attr(linked, "attached_policy_count") != "" || attr(linked, "inline_policy_count") != "" {
 		t.Fatalf("service-linked role %#v", linked)
 	}
-	if linked.Type != TypeRole || linked.Account != testAccount || linked.Region != testRegion || linked.Managed != inventory.StatusUnknown {
+	if linked.Type != TypeRole || linked.Account != testAccount || linked.Region != "" || linked.Managed != inventory.StatusUnknown {
 		t.Fatalf("identity %#v", linked)
 	}
 	if !strings.HasPrefix(attr(linked, "path"), serviceLinkedPrefix) {
@@ -223,27 +223,23 @@ func TestDiscoverRoles(t *testing.T) {
 
 func TestDiscoverListFailures(t *testing.T) {
 	ctx := context.Background()
-	_, err := collect(ctx, &fakeIAM{}, testAccount, " ")
-	if !errors.Is(err, errEmptyRegion) {
-		t.Fatalf("empty region error %v", err)
-	}
 	listErr := errors.New("list failed")
-	_, err = collect(ctx, &fakeIAM{listErr: listErr}, testAccount, testRegion)
+	_, err := collect(ctx, &fakeIAM{listErr: listErr}, testAccount)
 	if !errors.Is(err, listErr) {
 		t.Fatalf("list error %v", err)
 	}
-	_, err = collect(ctx, &fakeIAM{nilList: true}, testAccount, testRegion)
+	_, err = collect(ctx, &fakeIAM{nilList: true}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "no output") {
 		t.Fatalf("nil list error %v", err)
 	}
-	_, err = collect(ctx, &fakeIAM{pages: []rolePage{{truncated: true, marker: aws.String("  ")}}}, testAccount, testRegion)
+	_, err = collect(ctx, &fakeIAM{pages: []rolePage{{truncated: true, marker: aws.String("  ")}}}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "page marker is empty") {
 		t.Fatalf("empty marker error %v", err)
 	}
 	_, err = collect(ctx, &fakeIAM{pages: []rolePage{
 		{truncated: true, marker: aws.String("again")},
 		{truncated: true, marker: aws.String("again")},
-	}}, testAccount, testRegion)
+	}}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "page marker repeats") {
 		t.Fatalf("repeat marker error %v", err)
 	}
@@ -251,25 +247,25 @@ func TestDiscoverListFailures(t *testing.T) {
 
 func TestDiscoverRoleIdentityFailures(t *testing.T) {
 	ctx := context.Background()
-	_, err := collect(ctx, &fakeIAM{pages: []rolePage{{roles: []iamtypes.Role{{}}}}}, testAccount, testRegion)
+	_, err := collect(ctx, &fakeIAM{pages: []rolePage{{roles: []iamtypes.Role{{}}}}}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "role name is empty") {
 		t.Fatalf("empty name error %v", err)
 	}
 	_, err = collect(ctx, &fakeIAM{pages: []rolePage{{roles: []iamtypes.Role{
 		roleItem("app", "  ", "/", trustApp),
-	}}}}, testAccount, testRegion)
+	}}}}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "ARN is empty") {
 		t.Fatalf("empty ARN error %v", err)
 	}
 	_, err = collect(ctx, &fakeIAM{pages: []rolePage{{roles: []iamtypes.Role{
 		roleItem("linked", "arn:aws:iam::111122223333:role/aws-service-role/s3.amazonaws.com/linked", "/aws-service-role/s3.amazonaws.com/", "%"),
-	}}}}, testAccount, testRegion)
+	}}}}, testAccount)
 	if err == nil || !strings.Contains(err.Error(), "decode policy document") {
 		t.Fatalf("bad trust error %v", err)
 	}
 	got, err := collect(ctx, &fakeIAM{pages: []rolePage{{roles: []iamtypes.Role{
 		roleItem("linked", "arn:aws:iam::111122223333:role/aws-service-role/s3.amazonaws.com/linked", "/aws-service-role/s3.amazonaws.com/", "  "),
-	}}}}, testAccount, testRegion)
+	}}}}, testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +292,7 @@ func TestDiscoverTrustFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := inScopeFake()
 			fake.gets["app"] = tc.get
-			_, err := collect(ctx, fake, testAccount, testRegion)
+			_, err := collect(ctx, fake, testAccount)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v, want text %q", err, tc.want)
 			}
@@ -357,7 +353,7 @@ func TestDiscoverAttachedFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := inScopeFake()
 			tc.edit(fake)
-			_, err := collect(ctx, fake, testAccount, testRegion)
+			_, err := collect(ctx, fake, testAccount)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v, want text %q", err, tc.want)
 			}
@@ -395,7 +391,7 @@ func TestDiscoverInlineFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := inScopeFake()
 			tc.edit(fake)
-			_, err := collect(ctx, fake, testAccount, testRegion)
+			_, err := collect(ctx, fake, testAccount)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error %v, want text %q", err, tc.want)
 			}

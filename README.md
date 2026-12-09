@@ -33,6 +33,11 @@ swale generate -dir "$work"
 Each later `swale discover` appends a version only for a resource that changed.
 When discovery no longer finds a resource, Swale appends a removal version and keeps the older versions.
 Swale records a removal only for the account and the Region of the scan, and only for a resource type whose discovery completed without an error.
+A global resource, such as an IAM role, has no Region.
+Swale keeps one document for each global resource in the account, so a scan of a different Region does not add a version.
+Swale records a removal of a global resource when a complete discovery in any Region of the account does not find it.
+A store from an earlier release keeps the scan Region on each IAM role.
+The first scan after the upgrade adds one version that clears that Region, and the stable ID does not change.
 The command prints a JSON summary of the resources that were added, changed, and removed.
 `swale report` and `swale generate` read the current resources from the store.
 

@@ -144,7 +144,8 @@ func assertRoleIdentity(t *testing.T, role inventory.Resource, arn string) {
 	if role.Account != emulatorAccount {
 		t.Fatalf("account %q", role.Account)
 	}
-	if role.Region != os.Getenv("AWS_REGION") {
+	// IAM is global, so a role has no Region.
+	if role.Region != "" {
 		t.Fatalf("region %q", role.Region)
 	}
 }

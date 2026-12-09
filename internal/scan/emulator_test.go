@@ -94,6 +94,14 @@ func TestEmulatorScansInventory(t *testing.T) {
 		if rec.Resource.Account != "000000000000" {
 			t.Fatalf("%s account %q", res.ID, rec.Resource.Account)
 		}
+		// An IAM role is global, so the store keeps no Region for it.
+		wantRegion := caller.Region
+		if res.Type == discoveriam.TypeRole {
+			wantRegion = ""
+		}
+		if rec.Resource.Region != wantRegion {
+			t.Fatalf("%s region %q, want %q", res.ID, rec.Resource.Region, wantRegion)
+		}
 	}
 
 	second, err := scan.Run(ctx, req)
