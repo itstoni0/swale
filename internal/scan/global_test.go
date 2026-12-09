@@ -189,7 +189,7 @@ func TestDefaultSourcesMarkGlobalTypes(t *testing.T) {
 			global = append(global, typ)
 		}
 	}
-	if strings.Join(global, ",") != "aws_iam_role" {
+	if strings.Join(global, ",") != "aws_s3_account_public_access_block,aws_iam_role" {
 		t.Fatalf("global types = %v", global)
 	}
 }

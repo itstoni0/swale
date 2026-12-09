@@ -43,6 +43,7 @@ const TypeBucket = "aws_s3_bucket"
 // TypeAccountPublicAccessBlock is the inventory type for the account public access block.
 // The setting applies to the full account, not to one bucket.
 // The resource ID is the account ID.
+// The resource has no Region.
 // Discover returns one such resource for each run.
 const TypeAccountPublicAccessBlock = "aws_s3_account_public_access_block"
 
@@ -129,7 +130,7 @@ func discover(ctx context.Context, client api, control accountAPI, account, regi
 	if err != nil {
 		return inventory.Inventory{}, err
 	}
-	block, err := readAccountPublicAccess(ctx, control, account, strings.TrimSpace(region))
+	block, err := readAccountPublicAccess(ctx, control, account)
 	if err != nil {
 		return inventory.Inventory{}, err
 	}
@@ -428,7 +429,8 @@ func readPublicAccess(ctx context.Context, client api, name string) (publicAcces
 
 // readAccountPublicAccess returns the account public access block as one resource.
 // The resource has no public access keys when the account has no block.
-func readAccountPublicAccess(ctx context.Context, control accountAPI, account, region string) (inventory.Resource, error) {
+// The block applies to each Region, so the resource has no Region.
+func readAccountPublicAccess(ctx context.Context, control accountAPI, account string) (inventory.Resource, error) {
 	account = strings.TrimSpace(account)
 	if account == "" {
 		return inventory.Resource{}, fmt.Errorf("discover buckets: read account public access block: %w", errEmptyAccount)
@@ -455,7 +457,6 @@ func readAccountPublicAccess(ctx context.Context, control accountAPI, account, r
 		Type:       TypeAccountPublicAccessBlock,
 		ID:         account,
 		Account:    account,
-		Region:     region,
 		Managed:    inventory.StatusUnknown,
 		Attributes: block.addTo(nil),
 	}, nil

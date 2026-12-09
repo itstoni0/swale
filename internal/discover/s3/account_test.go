@@ -69,7 +69,6 @@ func TestDiscoverAddsTheAccountPublicAccessBlock(t *testing.T) {
 		Type:    TypeAccountPublicAccessBlock,
 		ID:      testAccount,
 		Account: testAccount,
-		Region:  testRegion,
 		Managed: inventory.StatusUnknown,
 		Attributes: map[string]string{
 			"public_access_block":     "true",
@@ -105,7 +104,7 @@ func TestDiscoverAccountPublicAccessBlockAbsent(t *testing.T) {
 				t.Fatalf("resources %#v", got.Resources)
 			}
 			block := got.Resources[0]
-			if block.Type != TypeAccountPublicAccessBlock || block.ID != testAccount || block.Region != testRegion {
+			if block.Type != TypeAccountPublicAccessBlock || block.ID != testAccount || block.Region != "" {
 				t.Fatalf("identity %#v", block)
 			}
 			if block.Attributes != nil {
@@ -190,7 +189,7 @@ func TestNewAccountAPIKeepsTheCustomEndpointHost(t *testing.T) {
 		return xmlResponse(http.StatusOK, body), nil
 	}}
 	sess := openSession(t, awsread.Settings{HTTPClient: script})
-	block, err := readAccountPublicAccess(context.Background(), newAccountAPI(sess), testAccount, testRegion)
+	block, err := readAccountPublicAccess(context.Background(), newAccountAPI(sess), testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}

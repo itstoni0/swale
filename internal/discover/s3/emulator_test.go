@@ -145,7 +145,7 @@ func TestEmulatorDiscoversBuckets(t *testing.T) {
 		t.Fatalf("account public access blocks %#v", accountBlocks)
 	}
 	block := accountBlocks[0]
-	if block.ID != emulatorAccount || block.Account != emulatorAccount || block.Region != os.Getenv("AWS_REGION") || block.Managed != inventory.StatusUnknown {
+	if block.ID != emulatorAccount || block.Account != emulatorAccount || block.Region != "" || block.Managed != inventory.StatusUnknown {
 		t.Fatalf("account block identity %#v", block)
 	}
 	if attr(block, "public_access_block") != "true" || attr(block, "block_public_acls") != "true" || attr(block, "ignore_public_acls") != "false" || attr(block, "block_public_policy") != "false" || attr(block, "restrict_public_buckets") != "true" {
