@@ -57,6 +57,11 @@ var moduleDefaults = []moduleDefault{
 	// The import cannot read skip_destroy for the public access block.
 	// The s3-bucket module v5.18.0 sets skip_destroy_public_access_block to true, so the plan shows an update.
 	{resourceType: s3.TypeBucket, input: "skip_destroy_public_access_block", constant: "false"},
+	// The vpc module v6.9.0 adopts the default security group, network ACL, and route table of the VPC.
+	// The module then removes their rules, routes, and tags.
+	{resourceType: network.TypeVPC, input: "manage_default_security_group", constant: "false"},
+	{resourceType: network.TypeVPC, input: "manage_default_network_acl", constant: "false"},
+	{resourceType: network.TypeVPC, input: "manage_default_route_table", constant: "false"},
 }
 
 // TestModuleDefaultsUseDiscoveredValues checks each input in moduleDefaults.

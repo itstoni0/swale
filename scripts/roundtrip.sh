@@ -5,6 +5,7 @@
 # Two S3 buckets are also fixtures.
 # One bucket has versioning, MFA delete, a public access block, and a policy.
 # The other bucket has none of these.
+# One more fixture is a new VPC with no Name tag and with its default resources.
 # Each generated unit must plan only its import.
 set -euo pipefail
 out="${1:?supply a new output directory}"
@@ -104,6 +105,26 @@ aws --endpoint-url "$endpoint" s3api put-bucket-policy --bucket "$s3_versioned" 
   '"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}')"
 aws --endpoint-url "$endpoint" s3api delete-public-access-block --bucket "$s3_plain"
 
+# The VPC has no tags.
+# AWS creates a default security group, network ACL, and route table for the VPC.
+# The vpc module adopts these resources and adds an empty Name tag by default.
+vpc_new="$(aws --endpoint-url "$endpoint" ec2 create-vpc --cidr-block 10.42.0.0/16 --query Vpc.VpcId --output text)"
+# expect_one fails when the query does not find exactly one resource.
+expect_one() {
+  local what="$1"
+  shift
+  if [ "$(aws --endpoint-url "$endpoint" "$@" --output text)" != 1 ]; then
+    echo "The VPC $vpc_new does not have one $what." >&2
+    exit 1
+  fi
+}
+expect_one "default security group" ec2 describe-security-groups \
+  --filters "Name=vpc-id,Values=$vpc_new" Name=group-name,Values=default --query 'length(SecurityGroups)'
+expect_one "default network ACL" ec2 describe-network-acls \
+  --filters "Name=vpc-id,Values=$vpc_new" Name=default,Values=true --query 'length(NetworkAcls)'
+expect_one "main route table" ec2 describe-route-tables \
+  --filters "Name=vpc-id,Values=$vpc_new" Name=association.main,Values=true --query 'length(RouteTables)'
+
 "$out/swale" discover -repo "$out/repo/live" -dir "$out"
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
@@ -166,3 +187,4 @@ done
 check_unit "s3_bucket-$s3_versioned" "$s3_versioned" "s3_bucket-$s3_versioned" 4
 # The plain bucket unit imports only the bucket and creates no public access block.
 check_unit "s3_bucket-$s3_plain" "$s3_plain" "s3_bucket-$s3_plain"
+check_unit "vpc-$vpc_new" "$vpc_new" "vpc-$vpc_new"

@@ -634,6 +634,16 @@ func TestValidateRejectsBadEntries(t *testing.T) {
 			want:    catalog.ErrBadInput,
 		},
 		{
+			name:    "name tag map on attribute",
+			mapping: typedMapping(catalog.Input{From: "attribute:tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertNameTagMap}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "name tag map on list",
+			mapping: typedMapping(catalog.Input{From: "tags", To: "tags", Type: catalog.TypeList, Convert: catalog.ConvertNameTagMap}),
+			want:    catalog.ErrBadInput,
+		},
+		{
 			name:    "versioning on string",
 			mapping: typedMapping(catalog.Input{From: "attribute:versioning", To: "versioning", Type: catalog.TypeString, Convert: catalog.ConvertS3Versioning}),
 			want:    catalog.ErrBadInput,
@@ -1121,7 +1131,10 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "attribute:enable_dns_support", To: "enable_dns_support", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
 				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: catalog.TypeString},
 				{From: "region", To: "region", Type: catalog.TypeString},
-				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertNameTagMap},
+				{To: "manage_default_security_group", Type: catalog.TypeBool, Literal: "false"},
+				{To: "manage_default_network_acl", Type: catalog.TypeBool, Literal: "false"},
+				{To: "manage_default_route_table", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		network.TypeSubnet: {

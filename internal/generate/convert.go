@@ -108,6 +108,8 @@ func convertInput(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		return attrValue{name: input.To, value: objectValue{attrs: entries}}, true, nil, nil
 	case catalog.ConvertStringMap:
 		return convertTags(res, input)
+	case catalog.ConvertNameTagMap:
+		return convertNameTags(res, input)
 	case catalog.ConvertIndexList, catalog.ConvertIndexMap:
 		return convertIndex(res, input)
 	case catalog.ConvertLinkList:
@@ -129,6 +131,26 @@ func convertTags(res inventory.Resource, input catalog.Input) (attrValue, bool, 
 	if len(res.Tags) == 0 {
 		return attrValue{}, false, nil, nil
 	}
+	return attrValue{name: input.To, value: objectValue{attrs: tagAttrs(res, input)}}, true, nil, nil
+}
+
+// convertNameTags converts the tags like convertTags.
+// When the resource has no Name tag, the map also sets Name to null.
+// A module that merges { Name = var.name } into the tags then keeps the tags as they are.
+func convertNameTags(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
+	if _, ok := res.Tags["Name"]; ok {
+		return convertTags(res, input)
+	}
+	attrs := tagAttrs(res, input)
+	at, _ := slices.BinarySearchFunc(attrs, "Name", func(a attrValue, name string) int {
+		return strings.Compare(a.name, name)
+	})
+	attrs = slices.Insert(attrs, at, attrValue{name: "Name", value: lineValue{text: "null"}})
+	return attrValue{name: input.To, value: objectValue{attrs: attrs}}, true, nil, nil
+}
+
+// tagAttrs returns one map entry for each tag, sorted by key.
+func tagAttrs(res inventory.Resource, input catalog.Input) []attrValue {
 	keys := slices.Sorted(maps.Keys(res.Tags))
 	attrs := make([]attrValue, 0, len(keys))
 	_, secret := secretInputs[input.To]
@@ -150,7 +172,7 @@ func convertTags(res inventory.Resource, input catalog.Input) (attrValue, bool, 
 			value:    lineValue{text: quoteHCL(text)},
 		})
 	}
-	return attrValue{name: input.To, value: objectValue{attrs: attrs}}, true, nil, nil
+	return attrs
 }
 
 func convertIndex(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
