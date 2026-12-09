@@ -218,6 +218,16 @@ var publicMapping = Mapping{
 				{From: "index:security_group", To: "security_groups", Type: TypeList, Convert: ConvertIndexList},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// The module sets enable_deletion_protection and drop_invalid_header_fields to true by default.
+				// AWS sets both to false for a new load balancer.
+				// The discovered values keep the import plan free of an update.
+				// Tag v10.5.1, file variables.tf.
+				{From: "attribute:deletion_protection", To: "enable_deletion_protection", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:drop_invalid_header_fields", To: "drop_invalid_header_fields", Type: TypeBool, Convert: ConvertBool},
+				// create_security_group defaults to true.
+				// A true value creates a new security group and adds it to the load balancer.
+				// The existing security group IDs come from security_group_N.
+				{To: "create_security_group", Type: TypeBool, Literal: "false"},
 			},
 		},
 		"aws_lb_listener": {
@@ -269,6 +279,23 @@ var publicMapping = Mapping{
 				{From: "index:security_group", To: "vpc_security_group_ids", Type: TypeList, Convert: ConvertIndexList},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// The module sets auto_minor_version_upgrade and copy_tags_to_snapshot to true by default.
+				// AWS sets copy_tags_to_snapshot to false for a new instance.
+				// The discovered values keep the import plan free of an update.
+				// Tag v7.2.2, file modules/db_instance/variables.tf.
+				{From: "attribute:auto_minor_version_upgrade", To: "auto_minor_version_upgrade", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:copy_tags_to_snapshot", To: "copy_tags_to_snapshot", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:iam_database_authentication_enabled", To: "iam_database_authentication_enabled", Type: TypeBool, Convert: ConvertBool},
+				// manage_master_user_password defaults to true.
+				// The provider does not read this value, so the import leaves it empty.
+				// A true value plans a change to the master password.
+				// The constant false makes the module pass null, so the existing password setting does not change.
+				{To: "manage_master_user_password", Type: TypeBool, Literal: "false"},
+				// skip_final_snapshot defaults to false.
+				// The import sets skip_final_snapshot to true, because no API returns the value.
+				// A false value plans an update and a new random_id for the snapshot name.
+				// To keep a final snapshot, set skip_final_snapshot to false before a destroy.
+				{To: "skip_final_snapshot", Type: TypeBool, Literal: "true"},
 			},
 		},
 		// aws_db_subnet_group.this uses count.

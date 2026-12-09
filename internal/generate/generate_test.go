@@ -463,8 +463,16 @@ func TestTypedConversion(t *testing.T) {
 			t.Fatalf("db missing %s\n%s", needle, db)
 		}
 	}
-	if strings.Contains(db, "password") {
-		t.Fatalf("db unit contains a password input\n%s", db)
+	// manage_master_user_password is a flag, not a secret.
+	// A secret input name starts the line.
+	for _, line := range strings.Split(db, "\n") {
+		field := strings.TrimSpace(line)
+		if strings.HasPrefix(field, "password") || strings.HasPrefix(field, "master_password") {
+			t.Fatalf("db unit contains a password input\n%s", db)
+		}
+	}
+	if !hasAssign(db, "manage_master_user_password", "false") {
+		t.Fatalf("db unit does not turn off the managed password input\n%s", db)
 	}
 	group := readOut(t, dir, "db_subnet_group-db-subnets/terragrunt.hcl")
 	if !strings.Contains(group, "use_name_prefix = false") || !strings.Contains(group, `["subnet-a", "subnet-b"]`) {

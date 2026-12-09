@@ -1147,6 +1147,9 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "index:security_group", To: "security_groups", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
 				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{From: "attribute:deletion_protection", To: "enable_deletion_protection", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:drop_invalid_header_fields", To: "drop_invalid_header_fields", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{To: "create_security_group", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		alb.TypeListener: {
@@ -1195,6 +1198,11 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "index:security_group", To: "vpc_security_group_ids", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
 				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{From: "attribute:auto_minor_version_upgrade", To: "auto_minor_version_upgrade", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:copy_tags_to_snapshot", To: "copy_tags_to_snapshot", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:iam_database_authentication_enabled", To: "iam_database_authentication_enabled", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{To: "manage_master_user_password", Type: catalog.TypeBool, Literal: "false"},
+				{To: "skip_final_snapshot", Type: catalog.TypeBool, Literal: "true"},
 			},
 		},
 		rds.TypeDBSubnetGroup: {

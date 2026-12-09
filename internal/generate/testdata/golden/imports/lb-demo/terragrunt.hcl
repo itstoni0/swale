@@ -6,11 +6,14 @@ terraform {
 }
 
 inputs = {
-  internal           = true
-  load_balancer_type = "application"
-  name               = "demo"
-  region             = "us-east-1"
-  subnets            = ["subnet-extra"]
+  create_security_group      = false
+  drop_invalid_header_fields = false
+  enable_deletion_protection = false
+  internal                   = true
+  load_balancer_type         = "application"
+  name                       = "demo"
+  region                     = "us-east-1"
+  subnets                    = ["subnet-extra"]
 }
 
 generate "imports" {
