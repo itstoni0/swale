@@ -113,7 +113,7 @@ func TestGoldenNetworkIsAStack(t *testing.T) {
 		t.Fatalf("subnet unit:\n%s", subnet)
 	}
 	group := readOut(t, dir, "stack-vpc-vpc-0abc1111/security_group-sg-0abc3333/terragrunt.hcl")
-	if !strings.Contains(group, "use_name_prefix = false") || !strings.Contains(group, "vpc-0abc1111") {
+	if !hasAssign(group, "use_name_prefix", "false") || !strings.Contains(group, "vpc-0abc1111") {
 		t.Fatalf("security group unit:\n%s", group)
 	}
 	if !strings.Contains(group, "?ref=v6.0.0") {
@@ -1143,7 +1143,7 @@ func TestOmittedLinkAndEmptyAttribute(t *testing.T) {
 	if strings.Contains(text, "vpc_id") || strings.Contains(text, "description") {
 		t.Fatalf("omitted inputs were written\n%s", text)
 	}
-	if !strings.Contains(text, `name            = "web"`) {
+	if !hasAssign(text, "name", `"web"`) {
 		t.Fatalf("name missing\n%s", text)
 	}
 }

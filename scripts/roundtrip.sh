@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create unmanaged fixtures in the emulator default VPC.
-# The fixtures are two subnets, one application load balancer, and one DB instance.
-# The load balancer and the DB instance use values that differ from the module defaults.
+# The fixtures are two subnets, one application load balancer, one DB instance, and one security group.
+# The load balancer, the DB instance, and the security group use values that differ from the module defaults.
 # Each generated unit must plan only its import.
 set -euo pipefail
 out="${1:?supply a new output directory}"
@@ -60,6 +60,22 @@ aws --endpoint-url "$endpoint" rds create-db-instance --db-instance-identifier "
   --no-auto-minor-version-upgrade --no-copy-tags-to-snapshot \
   --enable-iam-database-authentication >/dev/null
 
+# The security group has rules that differ from the AWS defaults.
+# It has two ingress rules, and one egress rule in place of the default egress rule.
+# The security-group module removes each rule that the unit does not give when exclusive rules are on.
+# The plan must not create aws_vpc_security_group_rules_exclusive or a rule.
+sg_id="$(aws --endpoint-url "$endpoint" ec2 create-security-group --group-name swale-roundtrip \
+  --description "swale roundtrip" --vpc-id "$vpc" \
+  --tag-specifications 'ResourceType=security-group,Tags=[{Key=Name,Value=swale-roundtrip}]' \
+  --query GroupId --output text)"
+aws --endpoint-url "$endpoint" ec2 authorize-security-group-ingress --group-id "$sg_id" --ip-permissions \
+  'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=10.20.0.0/16}]' \
+  'IpProtocol=tcp,FromPort=5432,ToPort=5432,IpRanges=[{CidrIp=10.30.0.0/16}]' >/dev/null
+aws --endpoint-url "$endpoint" ec2 revoke-security-group-egress --group-id "$sg_id" --ip-permissions \
+  'IpProtocol=-1,IpRanges=[{CidrIp=0.0.0.0/0}]' >/dev/null
+aws --endpoint-url "$endpoint" ec2 authorize-security-group-egress --group-id "$sg_id" --ip-permissions \
+  'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=10.40.0.0/16}]' >/dev/null
+
 "$out/swale" discover -repo "$out/repo/live" -dir "$out"
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
@@ -100,3 +116,4 @@ for id in "${ids[@]}"; do
 done
 check_unit "lb-$lb_name" "$lb_arn" "lb-$lb_name"
 check_unit "db_instance-$db_name" "$db_name" "db_instance-$db_name"
+check_unit "security_group-$sg_id" "$sg_id" "security_group-$sg_id"

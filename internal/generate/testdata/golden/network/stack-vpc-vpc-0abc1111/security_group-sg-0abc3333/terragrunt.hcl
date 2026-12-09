@@ -6,12 +6,13 @@ terraform {
 }
 
 inputs = {
-  description     = "web tier"
-  name            = "web"
-  region          = "us-east-1"
-  tags            = { Name = "web" }
-  use_name_prefix = false
-  vpc_id          = "vpc-0abc1111"
+  description            = "web tier"
+  enable_exclusive_rules = false
+  name                   = "web"
+  region                 = "us-east-1"
+  tags                   = { Name = "web" }
+  use_name_prefix        = false
+  vpc_id                 = "vpc-0abc1111"
 }
 
 generate "imports" {
