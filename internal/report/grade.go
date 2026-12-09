@@ -80,6 +80,16 @@ func zonesFail(ids []string, all []inventory.Resource) bool {
 	}
 	return len(zones) < 2
 }
+
+// blockFails reports whether a public access block is absent or has a key that is not true.
+func blockFails(a map[string]string) bool {
+	for _, k := range []string{"public_access_block", "block_public_acls", "ignore_public_acls", "block_public_policy", "restrict_public_buckets"} {
+		if a[k] != "true" {
+			return true
+		}
+	}
+	return false
+}
 func below(v string, n int) bool { x, e := strconv.Atoi(v); return e != nil || x < n }
 func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 	a := r.Attributes
@@ -120,13 +130,9 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 			}
 		}
 	case "SWL-S3-001":
-		if r.Type == "aws_s3_bucket" {
-			for _, k := range []string{"public_access_block", "block_public_acls", "ignore_public_acls", "block_public_policy", "restrict_public_buckets"} {
-				if a[k] != "true" {
-					return true
-				}
-			}
-		}
+		return r.Type == "aws_s3_bucket" && blockFails(a)
+	case "SWL-S3-006":
+		return r.Type == "aws_s3_account_public_access_block" && blockFails(a)
 	case "SWL-S3-002":
 		if r.Type != "aws_s3_bucket" {
 			return false
@@ -145,6 +151,8 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		return r.Type == "aws_s3_bucket" && a["versioning"] != "Enabled"
 	case "SWL-S3-004", "SWL-S3-005":
 		return r.Type == "aws_s3_bucket" && policyFails(rule, r)
+	case "SWL-S3-007":
+		return r.Type == "aws_s3_bucket" && a["versioning"] == "Enabled" && a["mfa_delete"] != "Enabled"
 	case "SWL-IAM-001", "SWL-IAM-002", "SWL-IAM-003", "SWL-IAM-004", "SWL-IAM-005":
 		return r.Type == "aws_iam_role" && policyFails(rule, r)
 	case "SWL-ECS-001":
@@ -158,6 +166,23 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 				if !strings.Contains(img, "@") && (!ok || tag == "" || tag == "latest") {
 					return true
 				}
+			}
+		}
+	case "SWL-ECS-006", "SWL-ECS-007":
+		if r.Type != "aws_ecs_task_definition" {
+			return false
+		}
+		n, e := strconv.Atoi(a["container_count"])
+		if e != nil || n < 1 {
+			return true
+		}
+		for i := 1; i <= n; i++ {
+			if rule == "SWL-ECS-006" {
+				if a[fmt.Sprintf("container_%d_privileged", i)] != "false" {
+					return true
+				}
+			} else if a[fmt.Sprintf("container_%d_readonly_root_filesystem", i)] != "true" {
+				return true
 			}
 		}
 	case "SWL-ECS-004":

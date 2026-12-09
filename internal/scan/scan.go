@@ -131,7 +131,7 @@ func DefaultSources() []Source {
 			network.TypeVPC, network.TypeSubnet, network.TypeRouteTable,
 			network.TypeInternetGateway, network.TypeNATGateway, network.TypeSecurityGroup,
 		}},
-		{Name: "s3", Read: AsDiscoverer(s3.Discover), Types: []string{s3.TypeBucket}},
+		{Name: "s3", Read: AsDiscoverer(s3.Discover), Types: []string{s3.TypeBucket, s3.TypeAccountPublicAccessBlock}, Global: []string{s3.TypeAccountPublicAccessBlock}},
 		{Name: "iam", Read: AsDiscoverer(iam.Discover), Types: []string{iam.TypeRole}, Global: []string{iam.TypeRole}},
 		{Name: "ecs", Read: ecs.Discover, Types: []string{ecs.TypeCluster, ecs.TypeService, ecs.TypeTaskDefinition}},
 		{Name: "alb", Read: alb.Discover, Types: []string{alb.TypeLoadBalancer, alb.TypeListener, alb.TypeTargetGroup}},

@@ -32,9 +32,6 @@ An example ID is SWL-S3-001.
 - medium: A medium finding makes a later outage more likely. Plan the fix.
 - low: A low finding is a small deviation from the standard. Fix it in a later change.
 
-This version has no low rule.
-The low value is ready for a later rule.
-
 ## File format
 
 Each rule has an ID, a severity, a statement, a reason, and a source link.

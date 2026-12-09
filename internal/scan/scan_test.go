@@ -434,7 +434,7 @@ func TestDefaultSourcesOwnEachTypeOnce(t *testing.T) {
 			seen[typ] = src.Name
 		}
 	}
-	if len(seen) != 16 {
-		t.Fatalf("types = %d, want 16", len(seen))
+	if len(seen) != 17 {
+		t.Fatalf("types = %d, want 17", len(seen))
 	}
 }

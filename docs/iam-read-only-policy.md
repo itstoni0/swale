@@ -23,6 +23,11 @@ The policy does not add an action for HeadBucket.
 HeadObject is not a discovery call.
 The IAM action for HeadObject is `s3:GetObject`.
 
+The S3 Control call GetPublicAccessBlock reads the account public access block.
+The IAM action for that call is `s3:GetAccountPublicAccessBlock`.
+GetBucketVersioning reads the version status and the MFA delete status.
+The action `s3:GetBucket*` allows `s3:GetBucketVersioning`.
+
 ```json
 {
   "Version": "2012-10-17",

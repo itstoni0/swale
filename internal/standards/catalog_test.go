@@ -42,6 +42,9 @@ var discoverFiles = map[string]string{
 	alb.TypeTargetGroup:         "internal/discover/alb/discover.go",
 	rds.TypeDBInstance:          "internal/discover/rds/discover.go",
 	rds.TypeDBSubnetGroup:       "internal/discover/rds/discover.go",
+
+	// The account public access block is an account setting that S3 discovery stores.
+	s3.TypeAccountPublicAccessBlock: "internal/discover/s3/discover.go",
 }
 
 // linkRelations are the inventory link relations that discovery stores.
@@ -67,7 +70,8 @@ var wordLimit = map[string]int{
 	"Note":      25,
 }
 
-const rulesPerArea = 5
+// minRulesPerArea is the smallest rule count for an area.
+const minRulesPerArea = 5
 
 type docRule struct {
 	id        string
@@ -281,18 +285,11 @@ func auditRepo(root string, catalog []standards.Rule) []string {
 		problems = append(problems, proseProblems("standards/"+name, string(text))...)
 		rules, parseErrs := parseArea(area, string(text))
 		problems = append(problems, parseErrs...)
-		if len(rules) != rulesPerArea {
-			problems = append(problems, fmt.Sprintf("the %s area has %d rules and v0 has %d rules for each area", area, len(rules), rulesPerArea))
+		if len(rules) < minRulesPerArea {
+			problems = append(problems, fmt.Sprintf("the %s area has %d rules and each area has at least %d rules", area, len(rules), minRulesPerArea))
 		}
 		parsed = append(parsed, rules...)
 		problems = append(problems, keyProblems(root, rules)...)
-	}
-	if strings.Contains(string(readme), "This version has no low rule.") {
-		for _, rule := range parsed {
-			if rule.severity == string(standards.Low) {
-				problems = append(problems, rule.id+" is low, but the README says this version has no low rule")
-			}
-		}
 	}
 	problems = append(problems, matchProblems(parsed, catalog)...)
 	return problems

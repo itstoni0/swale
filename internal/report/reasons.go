@@ -11,6 +11,8 @@ var reasons = map[string]string{
 	"SWL-ECS-003": "Expected: A container image does not use the latest tag.",
 	"SWL-ECS-004": "Expected: A service runs at least two tasks.",
 	"SWL-ECS-005": "Expected: A service uses subnets in at least two Availability Zones.",
+	"SWL-ECS-006": "Expected: A container does not use privileged mode.",
+	"SWL-ECS-007": "Expected: A container has a read-only root file system.",
 	"SWL-IAM-001": "Expected: A role trust policy does not allow every principal.",
 	"SWL-IAM-002": "Expected: A role policy does not allow every action on every resource.",
 	"SWL-IAM-003": "Expected: A role does not use the AdministratorAccess policy.",
@@ -31,4 +33,6 @@ var reasons = map[string]string{
 	"SWL-S3-003":  "Expected: Versioning is enabled on a bucket.",
 	"SWL-S3-004":  "Expected: A bucket policy denies a request that does not use TLS.",
 	"SWL-S3-005":  "Expected: A bucket policy does not let every principal use every S3 action.",
+	"SWL-S3-006":  "Expected: The account blocks all public access.",
+	"SWL-S3-007":  "Expected: MFA delete is enabled on a versioned bucket.",
 }

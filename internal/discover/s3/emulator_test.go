@@ -15,6 +15,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3control"
+	s3controltypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
 
 	"github.com/itstoni0/swale/internal/awsread"
 	"github.com/itstoni0/swale/internal/inventory"
@@ -101,6 +103,27 @@ func TestEmulatorDiscoversBuckets(t *testing.T) {
 		t.Fatalf("put policy: %v", err)
 	}
 
+	control := s3control.NewFromConfig(loadConfig(t), func(o *s3control.Options) {
+		o.EndpointResolverV2 = customEndpoint{next: o.EndpointResolverV2}
+	})
+	t.Cleanup(func() {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = control.DeletePublicAccessBlock(cleanCtx, &s3control.DeletePublicAccessBlockInput{AccountId: aws.String(emulatorAccount)})
+	})
+	_, err = control.PutPublicAccessBlock(ctx, &s3control.PutPublicAccessBlockInput{
+		AccountId: aws.String(emulatorAccount),
+		PublicAccessBlockConfiguration: &s3controltypes.PublicAccessBlockConfiguration{
+			BlockPublicAcls:       aws.Bool(true),
+			IgnorePublicAcls:      aws.Bool(false),
+			BlockPublicPolicy:     aws.Bool(false),
+			RestrictPublicBuckets: aws.Bool(true),
+		},
+	})
+	if err != nil {
+		t.Fatalf("put account public access: %v", err)
+	}
+
 	sess, err := awsread.Open(ctx, awsread.Settings{})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -110,8 +133,23 @@ func TestEmulatorDiscoversBuckets(t *testing.T) {
 		t.Fatalf("Discover: %v", err)
 	}
 	found := map[string]inventory.Resource{}
-	for _, bucket := range got.Resources {
-		found[bucket.ID] = bucket
+	var accountBlocks []inventory.Resource
+	for _, res := range got.Resources {
+		if res.Type == TypeAccountPublicAccessBlock {
+			accountBlocks = append(accountBlocks, res)
+			continue
+		}
+		found[res.ID] = res
+	}
+	if len(accountBlocks) != 1 {
+		t.Fatalf("account public access blocks %#v", accountBlocks)
+	}
+	block := accountBlocks[0]
+	if block.ID != emulatorAccount || block.Account != emulatorAccount || block.Region != "" || block.Managed != inventory.StatusUnknown {
+		t.Fatalf("account block identity %#v", block)
+	}
+	if attr(block, "public_access_block") != "true" || attr(block, "block_public_acls") != "true" || attr(block, "ignore_public_acls") != "false" || attr(block, "block_public_policy") != "false" || attr(block, "restrict_public_buckets") != "true" {
+		t.Fatalf("account block %#v", block.Attributes)
 	}
 	a, ok := found[bucketA]
 	if !ok {

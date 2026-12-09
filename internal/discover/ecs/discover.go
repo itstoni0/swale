@@ -552,12 +552,23 @@ func addContainers(attrs map[string]string, containers []ecstypes.ContainerDefin
 		if len(ports) > 0 {
 			definition["portMappings"] = ports
 		}
+		if container.Privileged != nil {
+			definition["privileged"] = *container.Privileged
+		}
+		if container.ReadonlyRootFilesystem != nil {
+			definition["readonlyRootFilesystem"] = *container.ReadonlyRootFilesystem
+		}
 		definitions = append(definitions, definition)
 
 		prefix := "container_" + strconv.Itoa(i+1)
 		attrs = addString(attrs, prefix+"_name", strings.TrimSpace(aws.ToString(container.Name)))
 		attrs = addString(attrs, prefix+"_image", strings.TrimSpace(aws.ToString(container.Image)))
 		attrs = addBool(attrs, prefix+"_essential", container.Essential)
+		// ECS omits privileged when the task definition does not set it.
+		// ECS then does not use privileged mode, so the stored value is false.
+		// An explicit value lets the grader tell a read container from missing data.
+		attrs = addBool(attrs, prefix+"_privileged", aws.Bool(aws.ToBool(container.Privileged)))
+		attrs = addBool(attrs, prefix+"_readonly_root_filesystem", container.ReadonlyRootFilesystem)
 		attrs = addPorts(attrs, prefix, container.PortMappings)
 		attrs = addEnv(attrs, prefix, container.Environment)
 		attrs = addSecrets(attrs, prefix, container.Secrets)
