@@ -2,6 +2,9 @@
 # Create unmanaged fixtures in the emulator default VPC.
 # The fixtures are two subnets, one application load balancer, one DB instance, and one security group.
 # The load balancer, the DB instance, and the security group use values that differ from the module defaults.
+# Two S3 buckets are also fixtures.
+# One bucket has versioning, MFA delete, a public access block, and a policy.
+# The other bucket has none of these.
 # Each generated unit must plan only its import.
 set -euo pipefail
 out="${1:?supply a new output directory}"
@@ -76,14 +79,40 @@ aws --endpoint-url "$endpoint" ec2 revoke-security-group-egress --group-id "$sg_
 aws --endpoint-url "$endpoint" ec2 authorize-security-group-egress --group-id "$sg_id" --ip-permissions \
   'IpProtocol=tcp,FromPort=443,ToPort=443,IpRanges=[{CidrIp=10.40.0.0/16}]' >/dev/null
 
+# The s3-bucket module creates versioning, a public access block, and a bucket policy from the unit inputs.
+# The versioned bucket has each of these.
+# Its public access block values differ from the module defaults.
+# MFA delete is on, and a normal apply cannot change it.
+# The emulator accepts a test MFA value.
+# The value is not a secret.
+# A new bucket has a public access block, so the script removes it from the plain bucket.
+# The module creates a public access block by default.
+s3_versioned=swale-roundtrip-versioned
+s3_plain=swale-roundtrip-plain
+for bucket in "$s3_versioned" "$s3_plain"; do
+  aws --endpoint-url "$endpoint" s3api create-bucket --bucket "$bucket" >/dev/null
+done
+aws --endpoint-url "$endpoint" s3api put-bucket-versioning --bucket "$s3_versioned" \
+  --mfa "arn:aws:iam::000000000000:mfa/root-account-mfa-device 123456" \
+  --versioning-configuration Status=Enabled,MFADelete=Enabled
+aws --endpoint-url "$endpoint" s3api put-public-access-block --bucket "$s3_versioned" \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=false,BlockPublicPolicy=false,RestrictPublicBuckets=true
+aws --endpoint-url "$endpoint" s3api put-bucket-policy --bucket "$s3_versioned" --policy "$(printf '%s' \
+  '{"Version":"2012-10-17","Statement":[{"Sid":"DenyInsecureTransport","Effect":"Deny","Principal":"*",' \
+  '"Action":"s3:*","Resource":["arn:aws:s3:::'"$s3_versioned"'","arn:aws:s3:::'"$s3_versioned"'/*"],' \
+  '"Condition":{"Bool":{"aws:SecureTransport":"false"}}}]}')"
+aws --endpoint-url "$endpoint" s3api delete-public-access-block --bucket "$s3_plain"
+
 "$out/swale" discover -repo "$out/repo/live" -dir "$out"
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
 
 # check_unit plans one generated unit.
 # The plan must import only the given ID and must change nothing.
+# The optional fourth argument is the number of import blocks with that ID. The default is 1.
 check_unit() {
-  local name="$1" id="$2" label="$3" unit
+  local name="$1" id="$2" label="$3" imports="${4:-1}" unit
   unit="$(find "$out/units" -type d -name "$name")"
   (
     cd "${unit:?missing generated unit $name}"
@@ -91,8 +120,8 @@ check_unit() {
     terragrunt validate
     terragrunt plan -input=false -out="$out/$label.tfplan"
     terragrunt show -json "$out/$label.tfplan" >"$out/$label.plan.json"
-    if ! jq -e --arg id "$id" '
-      ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [$id])
+    if ! jq -e --arg id "$id" --argjson n "$imports" '
+      ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [range($n) | $id])
       and all(.resource_changes[]; .change.actions == ["no-op"])
     ' "$out/$label.plan.json"; then
       # Show each change and the names of the attributes that change.
@@ -117,3 +146,23 @@ done
 check_unit "lb-$lb_name" "$lb_arn" "lb-$lb_name"
 check_unit "db_instance-$db_name" "$db_name" "db_instance-$db_name"
 check_unit "security_group-$sg_id" "$sg_id" "security_group-$sg_id"
+
+# The provider reads bucket tags through S3 Control when it knows the account ID.
+# S3 Control puts the account ID in front of the endpoint host name.
+# The emulator certificate does not cover that name, so the call fails.
+# Without an account ID, the provider reads the tags through S3 GetBucketTagging.
+# This file is for the emulator only.
+# Swale does not write it into a unit.
+for bucket in "$s3_versioned" "$s3_plain"; do
+  unit="$(find "$out/units" -type d -name "s3_bucket-$bucket")"
+  cat >"${unit:?missing generated unit s3_bucket-$bucket}/emulator_provider.tf" <<'HCL'
+provider "aws" {
+  skip_credentials_validation = true
+  skip_requesting_account_id  = true
+}
+HCL
+done
+# The versioned bucket unit imports the bucket, versioning, the public access block, and the policy.
+check_unit "s3_bucket-$s3_versioned" "$s3_versioned" "s3_bucket-$s3_versioned" 4
+# The plain bucket unit imports only the bucket and creates no public access block.
+check_unit "s3_bucket-$s3_plain" "$s3_plain" "s3_bucket-$s3_plain"

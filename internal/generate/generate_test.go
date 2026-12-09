@@ -534,7 +534,7 @@ func TestSuspendedVersioningAndDisabledFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	gotBucket := readOut(t, dir, "s3_bucket-logs/terragrunt.hcl")
-	if !strings.Contains(gotBucket, `{ status = "Suspended" }`) || !strings.Contains(gotBucket, "= false") {
+	if !hasAssign(gotBucket, "versioning", `{ mfa_delete = "Disabled", status = "Suspended" }`) || !hasAssign(gotBucket, "block_public_acls", "false") {
 		t.Fatalf("bucket:\n%s", gotBucket)
 	}
 	gotService := readOut(t, dir, "ecs_service-cluster-web/terragrunt.hcl")
@@ -1222,6 +1222,8 @@ func bucketResource() inventory.Resource {
 		Tags:    map[string]string{"Name": "logs"},
 		Attributes: map[string]string{
 			"versioning":              "Enabled",
+			"public_access_block":     "true",
+			"mfa_delete":              "Disabled",
 			"bucket_policy":           `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::logs/*"}]}`,
 			"block_public_acls":       "true",
 			"ignore_public_acls":      "false",

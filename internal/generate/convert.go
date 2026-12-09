@@ -44,6 +44,16 @@ var numberedKey = regexp.MustCompile(`_[0-9]+(?:_|$)`)
 
 func buildInputs(res inventory.Resource, entry catalog.Entry) ([]attrValue, map[string]struct{}, error) {
 	inputs := slices.Clone(entry.Inputs)
+	for _, child := range entry.Children {
+		if child.Switch == "" {
+			continue
+		}
+		inputs = append(inputs, catalog.Input{
+			To:      child.Switch,
+			Type:    catalog.TypeBool,
+			Literal: strconv.FormatBool(childExists(res, child)),
+		})
+	}
 	slices.SortFunc(inputs, func(a, b catalog.Input) int {
 		return strings.Compare(a.To, b.To)
 	})
@@ -273,6 +283,12 @@ func jsonObject(value string) bool {
 	return ok
 }
 
+// convertVersioning builds the versioning map from the versioning status.
+// The map also gets mfa_delete when discovery reads an MFA delete status.
+// The provider reads mfa_delete after an import, so the discovered value plans no change.
+// A change to mfa_delete needs the root user and an MFA token, so the unit never sets a value that discovery did not read.
+// The map is left out when there is no versioning status.
+// A map with only mfa_delete makes the module create versioning with the status Enabled.
 func convertVersioning(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
 	value, keys, ok := attributeValue(res, input.From)
 	if !ok {
@@ -284,14 +300,41 @@ func convertVersioning(res inventory.Resource, input catalog.Input) (attrValue, 
 	if value != "Enabled" && value != "Suspended" {
 		return attrValue{}, false, nil, convertErr(res, input.To, "the versioning status is not Enabled or Suspended")
 	}
-	attr := attrValue{
-		name: input.To,
-		value: objectValue{attrs: []attrValue{{
-			name:  "status",
-			value: lineValue{text: quoteHCL(value)},
-		}}},
+	var attrs []attrValue
+	if mfa, mfaKeys, found := attributeValue(res, "attribute:"+mfaDeleteKey); found {
+		if mfa != "Enabled" && mfa != "Disabled" {
+			return attrValue{}, false, nil, convertErr(res, input.To, "the MFA delete status is not Enabled or Disabled")
+		}
+		attrs = append(attrs, attrValue{name: mfaDeleteKey, value: lineValue{text: quoteHCL(mfa)}})
+		keys = append(keys, mfaKeys...)
 	}
-	return attr, true, keys, nil
+	attrs = append(attrs, attrValue{name: "status", value: lineValue{text: quoteHCL(value)}})
+	return attrValue{name: input.To, value: objectValue{attrs: attrs}}, true, keys, nil
+}
+
+// mfaDeleteKey is the inventory attribute and the versioning map key for the MFA delete status.
+const mfaDeleteKey = "mfa_delete"
+
+// childExists reports whether the inventory resource has the child resource.
+// A child with no When always exists.
+func childExists(res inventory.Resource, child catalog.Child) bool {
+	if child.When == "" {
+		return true
+	}
+	_, _, ok := attributeValue(res, child.When)
+	return ok
+}
+
+// childImports returns the import address of each child that exists.
+// The order is the catalog order.
+func childImports(res inventory.Resource, entry catalog.Entry) []string {
+	var addresses []string
+	for _, child := range entry.Children {
+		if childExists(res, child) {
+			addresses = append(addresses, child.Address)
+		}
+	}
+	return addresses
 }
 
 func convertECSName(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
