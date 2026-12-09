@@ -1055,6 +1055,7 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
 				{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
+				{To: "enable_exclusive_rules", Type: catalog.TypeBool, Literal: "false"},
 			},
 		},
 		s3.TypeBucket: {

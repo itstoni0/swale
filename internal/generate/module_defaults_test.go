@@ -2,11 +2,13 @@ package generate_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/itstoni0/swale/internal/catalog"
 	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/rds"
 	"github.com/itstoni0/swale/internal/generate"
 	"github.com/itstoni0/swale/internal/inventory"
@@ -46,6 +48,11 @@ var moduleDefaults = []moduleDefault{
 	// The import sets skip_final_snapshot to true.
 	// The module default false plans an update and a new random_id.
 	{resourceType: rds.TypeDBInstance, input: "skip_final_snapshot", constant: "true"},
+	// The security-group module v6.0.0 sets enable_exclusive_rules to true.
+	// The module then creates aws_vpc_security_group_rules_exclusive with only the module rules.
+	// The unit gives no rules, so an apply removes each existing rule of the group.
+	// The constant false keeps the existing rules out of the unit.
+	{resourceType: network.TypeSecurityGroup, input: "enable_exclusive_rules", constant: "false"},
 }
 
 // TestModuleDefaultsUseDiscoveredValues checks each input in moduleDefaults.
@@ -76,7 +83,7 @@ func TestModuleDefaultsUseDiscoveredValues(t *testing.T) {
 // The unit does not guess the value.
 // The constant inputs stay in the unit.
 func TestModuleDefaultsSkipMissingValues(t *testing.T) {
-	for _, resourceType := range []string{alb.TypeLoadBalancer, rds.TypeDBInstance} {
+	for _, resourceType := range moduleDefaultTypes() {
 		text := writeOne(t, moduleDefaultResource(resourceType))
 		for _, tc := range moduleDefaults {
 			if tc.resourceType != resourceType {
@@ -106,6 +113,17 @@ func TestModuleDefaultsRefuseBadValues(t *testing.T) {
 			t.Fatalf("%s %s: err = %v, want ErrConvert", tc.resourceType, tc.attribute, err)
 		}
 	}
+}
+
+// moduleDefaultTypes returns each resource type in moduleDefaults once, in table order.
+func moduleDefaultTypes() []string {
+	var types []string
+	for _, tc := range moduleDefaults {
+		if !slices.Contains(types, tc.resourceType) {
+			types = append(types, tc.resourceType)
+		}
+	}
+	return types
 }
 
 func moduleDefaultResource(resourceType string) inventory.Resource {

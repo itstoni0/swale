@@ -11,8 +11,10 @@ For AWS discovery, configure a role with the [read-only IAM policy](docs/iam-rea
 For a local example, install [AWS Emulator](docs/aws-emulator.md) version 1.0.385.
 Start it in a separate terminal with `aws-emulator --telemetry off --auth off`.
 From the checkout, run the following commands.
-The script creates two subnets, one application load balancer, and one DB instance in the emulator.
-The load balancer and the DB instance use values that differ from the module defaults.
+The script creates two subnets, one application load balancer, one DB instance, and one security group in the emulator.
+The load balancer, the DB instance, and the security group use values that differ from the module defaults.
+The security group has ingress and egress rules that differ from the AWS defaults.
+A generated security group unit turns off exclusive rules, so an apply does not remove an existing rule.
 The script then discovers the fixtures, checks the sample repository, grades the inventory, generates units, and checks each fixture plan.
 Each plan must show only the import.
 

@@ -89,6 +89,12 @@ var publicMapping = Mapping{
 				// A true value turns the name into a prefix.
 				// The constant false keeps the inventory name.
 				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
+				// enable_exclusive_rules defaults to true.
+				// A true value creates aws_vpc_security_group_rules_exclusive with only the module rules.
+				// The unit gives no rules, so an apply removes each existing rule of the group.
+				// The constant false leaves the existing rules out of the module.
+				// Tag v6.0.0, files variables.tf and main.tf.
+				{To: "enable_exclusive_rules", Type: TypeBool, Literal: "false"},
 			},
 		},
 		// aws_s3_bucket.this uses count.
