@@ -12,7 +12,7 @@
 - SWL-RDS-008 (high) "aws_db_instance/b". Expected: Secrets Manager manages the master user password of an RDS database.
 - SWL-RDS-005 (medium) "aws_db_instance/a". Expected: An RDS database runs in at least two Availability Zones.
 - SWL-RDS-006 (medium) "aws_db_instance/a". Expected: Automatic minor version upgrade is on for an RDS database.
-- SWL-RDS-007 (medium) "aws_db_instance/a". Expected: IAM database authentication is on for an RDS database.
 - SWL-RDS-005 (medium) "aws_db_instance/b". Expected: An RDS database runs in at least two Availability Zones.
 - SWL-RDS-006 (medium) "aws_db_instance/b". Expected: Automatic minor version upgrade is on for an RDS database.
-- SWL-RDS-007 (medium) "aws_db_instance/b". Expected: IAM database authentication is on for an RDS database.
+- SWL-RDS-007 (low) "aws_db_instance/a". Expected: IAM database authentication is on for an RDS database.
+- SWL-RDS-007 (low) "aws_db_instance/b". Expected: IAM database authentication is on for an RDS database.

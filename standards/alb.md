@@ -118,7 +118,7 @@ Each check uses attributes that load balancer discovery stores.
 ## SWL-ALB-006
 
 - ID: SWL-ALB-006
-- Severity: high
+- Severity: medium
 - Statement: An HTTP listener redirects each request to HTTPS.
 - Reason: A redirect stops web traffic in plain text.
 - Source: https://docs.aws.amazon.com/elasticloadbalancing/latest/application/rule-action-types.html

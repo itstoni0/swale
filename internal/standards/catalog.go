@@ -78,7 +78,7 @@ var rules = []Rule{
 	{ID: "SWL-ALB-003", Area: AreaALB, Severity: High},
 	{ID: "SWL-ALB-004", Area: AreaALB, Severity: Medium},
 	{ID: "SWL-ALB-005", Area: AreaALB, Severity: Medium},
-	{ID: "SWL-ALB-006", Area: AreaALB, Severity: High},
+	{ID: "SWL-ALB-006", Area: AreaALB, Severity: Medium},
 	{ID: "SWL-ALB-007", Area: AreaALB, Severity: Medium},
 	{ID: "SWL-ALB-008", Area: AreaALB, Severity: Medium},
 	{ID: "SWL-ALB-009", Area: AreaALB, Severity: Medium},
@@ -88,7 +88,7 @@ var rules = []Rule{
 	{ID: "SWL-RDS-004", Area: AreaRDS, Severity: High},
 	{ID: "SWL-RDS-005", Area: AreaRDS, Severity: Medium},
 	{ID: "SWL-RDS-006", Area: AreaRDS, Severity: Medium},
-	{ID: "SWL-RDS-007", Area: AreaRDS, Severity: Medium},
+	{ID: "SWL-RDS-007", Area: AreaRDS, Severity: Low},
 	{ID: "SWL-RDS-008", Area: AreaRDS, Severity: High},
 }
 

@@ -72,12 +72,6 @@
     "reason": "Expected: Automatic minor version upgrade is on for an RDS database."
   },
   {
-    "rule": "SWL-RDS-007",
-    "severity": "medium",
-    "resource": "aws_db_instance/a",
-    "reason": "Expected: IAM database authentication is on for an RDS database."
-  },
-  {
     "rule": "SWL-RDS-005",
     "severity": "medium",
     "resource": "aws_db_instance/b",
@@ -91,7 +85,13 @@
   },
   {
     "rule": "SWL-RDS-007",
-    "severity": "medium",
+    "severity": "low",
+    "resource": "aws_db_instance/a",
+    "reason": "Expected: IAM database authentication is on for an RDS database."
+  },
+  {
+    "rule": "SWL-RDS-007",
+    "severity": "low",
     "resource": "aws_db_instance/b",
     "reason": "Expected: IAM database authentication is on for an RDS database."
   }

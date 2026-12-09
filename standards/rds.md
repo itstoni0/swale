@@ -107,7 +107,7 @@ Each check uses attributes that RDS discovery stores.
 ## SWL-RDS-007
 
 - ID: SWL-RDS-007
-- Severity: medium
+- Severity: low
 - Statement: IAM database authentication is on for an RDS database.
 - Reason: IAM authentication replaces a long-lived database password with a short-lived token.
 - Source: https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.IAMDBAuth.html
