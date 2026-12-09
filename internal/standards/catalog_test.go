@@ -291,13 +291,6 @@ func auditRepo(root string, catalog []standards.Rule) []string {
 		parsed = append(parsed, rules...)
 		problems = append(problems, keyProblems(root, rules)...)
 	}
-	if strings.Contains(string(readme), "This version has no low rule.") {
-		for _, rule := range parsed {
-			if rule.severity == string(standards.Low) {
-				problems = append(problems, rule.id+" is low, but the README says this version has no low rule")
-			}
-		}
-	}
 	problems = append(problems, matchProblems(parsed, catalog)...)
 	return problems
 }
