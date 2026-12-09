@@ -54,7 +54,7 @@ var rules = []Rule{
 	{ID: "SWL-S3-004", Area: AreaS3, Severity: High},
 	{ID: "SWL-S3-005", Area: AreaS3, Severity: High},
 	{ID: "SWL-S3-006", Area: AreaS3, Severity: High},
-	{ID: "SWL-S3-007", Area: AreaS3, Severity: Medium},
+	{ID: "SWL-S3-007", Area: AreaS3, Severity: Low},
 	{ID: "SWL-IAM-001", Area: AreaIAM, Severity: Critical},
 	{ID: "SWL-IAM-002", Area: AreaIAM, Severity: Critical},
 	{ID: "SWL-IAM-003", Area: AreaIAM, Severity: Critical},

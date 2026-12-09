@@ -121,3 +121,18 @@ func TestRuleEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestMFADeleteFindingIsLowAndSortsLast(t *testing.T) {
+	bucket := inventory.Resource{Type: "aws_s3_bucket", ID: "logs", Attributes: map[string]string{"versioning": "Enabled"}}
+	got := Grade(inventory.Inventory{Resources: []inventory.Resource{bucket}})
+	if len(got) < 2 {
+		t.Fatalf("findings = %+v", got)
+	}
+	last := got[len(got)-1]
+	if last.Rule != "SWL-S3-007" || last.Severity != standards.Low {
+		t.Fatalf("last finding = %+v", last)
+	}
+	if got[0].Severity != standards.Critical {
+		t.Fatalf("first finding = %+v", got[0])
+	}
+}
