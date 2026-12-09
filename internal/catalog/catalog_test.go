@@ -1000,6 +1000,8 @@ func publicEntries() map[string]catalog.Entry {
 			Address: "aws_vpc.this[0]",
 			Inputs: []catalog.Input{
 				{From: "attribute:cidr_block", To: "cidr", Type: catalog.TypeString},
+				{From: "attribute:enable_dns_hostnames", To: "enable_dns_hostnames", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
+				{From: "attribute:enable_dns_support", To: "enable_dns_support", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
 				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: catalog.TypeString},
 				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},

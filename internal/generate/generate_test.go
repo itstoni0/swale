@@ -26,7 +26,20 @@ func TestGoldenFiles(t *testing.T) {
 		inv      inventory.Inventory
 		unmapped []string
 	}{
-		{name: "network", inv: networkInventory()},
+		{
+			name: "network",
+			inv:  networkInventory(),
+			// The modules do not take these values as inputs.
+			// The report names each one so that the user can see the gap.
+			unmapped: []string{
+				"ingress_1_from_port",
+				"ingress_1_protocol",
+				"ingress_1_source",
+				"ingress_1_to_port",
+				"flow_log_1_id",
+				"flow_log_1_traffic_type",
+			},
+		},
 		{name: "bucket", inv: bucketInventory()},
 		{
 			name: "role",
@@ -1138,8 +1151,13 @@ func networkInventory() inventory.Inventory {
 			Managed: inventory.StatusUnmanaged,
 			Tags:    map[string]string{"Name": "app"},
 			Attributes: map[string]string{
-				"cidr_block":       "10.1.0.0/16",
-				"instance_tenancy": "default",
+				"cidr_block":              "10.1.0.0/16",
+				"instance_tenancy":        "default",
+				"enable_dns_hostnames":    "false",
+				"enable_dns_support":      "true",
+				"flow_log_count":          "1",
+				"flow_log_1_id":           "fl-0abc4444",
+				"flow_log_1_traffic_type": "REJECT",
 			},
 		},
 		{
@@ -1163,8 +1181,14 @@ func networkInventory() inventory.Inventory {
 			Managed: inventory.StatusUnmanaged,
 			Tags:    map[string]string{"Name": "web"},
 			Attributes: map[string]string{
-				"group_name":  "web",
-				"description": "web tier",
+				"group_name":          "web",
+				"description":         "web tier",
+				"ingress_rule_count":  "1",
+				"ingress_1_protocol":  "tcp",
+				"ingress_1_from_port": "443",
+				"ingress_1_to_port":   "443",
+				"ingress_1_source":    "0.0.0.0/0",
+				"egress_rule_count":   "0",
 			},
 			Links: []inventory.Link{{
 				Relation:   network.RelationMemberOf,

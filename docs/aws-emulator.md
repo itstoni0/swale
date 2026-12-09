@@ -33,6 +33,7 @@ The test runs one package at a time.
 The awsread test calls `sts:GetCallerIdentity` through the AWS SDK for Go v2.
 The network test creates a small network with the AWS CLI.
 The network test then reads that network.
+The network includes a DNS setting, a route, a security group rule, and a flow log.
 The S3 test creates two buckets and then reads their settings.
 The IAM test creates two roles and then reads their settings.
 The ECS test creates one cluster and one service and then reads them.

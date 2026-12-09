@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,6 +33,31 @@ var errAPI = errors.New("api failed")
 
 func TestDiscoverReadsEveryPage(t *testing.T) {
 	client := &fakeAPI{
+		dns: map[string][2]*bool{
+			"vpc-1": {aws.Bool(true), aws.Bool(false)},
+		},
+		flowLogs: pages[ec2types.FlowLog]{items: [][]ec2types.FlowLog{
+			{
+				{
+					FlowLogId:          aws.String("fl-2"),
+					ResourceId:         aws.String("vpc-1"),
+					FlowLogStatus:      aws.String("ACTIVE"),
+					DeliverLogsStatus:  aws.String("SUCCESS"),
+					LogDestinationType: ec2types.LogDestinationTypeS3,
+					TrafficType:        ec2types.TrafficTypeReject,
+				},
+				{FlowLogId: aws.String("fl-subnet"), ResourceId: aws.String("subnet-1"), TrafficType: ec2types.TrafficTypeAll},
+				{FlowLogId: aws.String("fl-orphan"), ResourceId: aws.String("vpc-gone"), TrafficType: ec2types.TrafficTypeAll},
+				{FlowLogId: aws.String("fl-none")},
+			},
+			{
+				{
+					FlowLogId:   aws.String("fl-1"),
+					ResourceId:  aws.String("vpc-1"),
+					TrafficType: ec2types.TrafficTypeAll,
+				},
+			},
+		}},
 		vpcs: pages[ec2types.Vpc]{items: [][]ec2types.Vpc{
 			{
 				{
@@ -99,6 +125,10 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 					RouteTableId: aws.String("rtb-1"),
 					VpcId:        aws.String("vpc-1"),
 					OwnerId:      aws.String(testAccount),
+					Routes: []ec2types.Route{
+						{DestinationCidrBlock: aws.String("0.0.0.0/0"), GatewayId: aws.String("igw-1"), State: ec2types.RouteStateActive},
+						{DestinationCidrBlock: aws.String("10.0.0.0/16"), GatewayId: aws.String("local"), State: ec2types.RouteStateActive},
+					},
 					Associations: []ec2types.RouteTableAssociation{
 						{SubnetId: aws.String("subnet-1")},
 						{Main: aws.Bool(true), GatewayId: aws.String("igw-1")},
@@ -195,6 +225,16 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 					Description:      aws.String("http"),
 					OwnerId:          aws.String(testAccount),
 					Tags:             []ec2types.Tag{{Key: aws.String("Name"), Value: aws.String("web")}},
+					IpPermissions: []ec2types.IpPermission{{
+						IpProtocol: aws.String("tcp"),
+						FromPort:   aws.Int32(443),
+						ToPort:     aws.Int32(443),
+						IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+					}},
+					IpPermissionsEgress: []ec2types.IpPermission{{
+						IpProtocol: aws.String("-1"),
+						IpRanges:   []ec2types.IpRange{{CidrIp: aws.String("0.0.0.0/0")}},
+					}},
 				},
 				{
 					GroupId:   aws.String("sg-2"),
@@ -219,16 +259,27 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 	}
 	want := inventory.Inventory{Resources: []inventory.Resource{
 		resource(TypeVPC, "vpc-1", "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-1", map[string]string{"Name": "main"}, map[string]string{
-			"cidr_block":       "10.0.0.0/16",
-			"dhcp_options_id":  "dopt-1",
-			"instance_tenancy": "default",
-			"is_default":       "false",
-			"owner_id":         testAccount,
-			"state":            "available",
+			"cidr_block":                  "10.0.0.0/16",
+			"dhcp_options_id":             "dopt-1",
+			"enable_dns_hostnames":        "true",
+			"enable_dns_support":          "false",
+			"flow_log_count":              "2",
+			"flow_log_1_id":               "fl-1",
+			"flow_log_1_traffic_type":     "ALL",
+			"flow_log_2_id":               "fl-2",
+			"flow_log_2_status":           "ACTIVE",
+			"flow_log_2_deliver_status":   "SUCCESS",
+			"flow_log_2_destination_type": "s3",
+			"flow_log_2_traffic_type":     "REJECT",
+			"instance_tenancy":            "default",
+			"is_default":                  "false",
+			"owner_id":                    testAccount,
+			"state":                       "available",
 		}, nil),
 		resource(TypeVPC, "vpc-2", "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-2", map[string]string{"Name": "renamed", "Empty": ""}, map[string]string{
-			"is_default": "true",
-			"state":      "available",
+			"flow_log_count": "0",
+			"is_default":     "true",
+			"state":          "available",
 		}, nil),
 		resource(TypeSubnet, "subnet-1", "arn:aws:ec2:eu-west-1:111122223333:subnet/subnet-1", map[string]string{"Name": "public"}, map[string]string{
 			"availability_zone":       "us-east-1a",
@@ -247,13 +298,23 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"cidr_block": "10.0.2.0/24",
 		}, []inventory.Link{memberOf("vpc-1")}),
 		resource(TypeRouteTable, "rtb-1", "arn:aws:ec2:us-east-1:111122223333:route-table/rtb-1", map[string]string{"Name": "main"}, map[string]string{
-			"main":     "true",
-			"owner_id": testAccount,
+			"main":                "true",
+			"owner_id":            testAccount,
+			"route_count":         "2",
+			"route_1_destination": "0.0.0.0/0",
+			"route_1_target":      "igw-1",
+			"route_1_state":       "active",
+			"route_2_destination": "10.0.0.0/16",
+			"route_2_target":      "local",
+			"route_2_state":       "active",
 		}, []inventory.Link{memberOf("vpc-1"), usesSubnet("subnet-1")}),
 		resource(TypeRouteTable, "rtb-2", "arn:aws:ec2:us-east-1:111122223333:route-table/rtb-2", nil, map[string]string{
-			"main": "false",
+			"main":        "false",
+			"route_count": "0",
 		}, []inventory.Link{usesSubnet("subnet-2")}),
-		resource(TypeRouteTable, "rtb-3", "arn:aws:ec2:us-east-1:111122223333:route-table/rtb-3", nil, nil, []inventory.Link{memberOf("vpc-2")}),
+		resource(TypeRouteTable, "rtb-3", "arn:aws:ec2:us-east-1:111122223333:route-table/rtb-3", nil, map[string]string{
+			"route_count": "0",
+		}, []inventory.Link{memberOf("vpc-2")}),
 		resource(TypeInternetGateway, "igw-1", "arn:aws:ec2:us-east-1:111122223333:internet-gateway/igw-1", map[string]string{"Name": "edge"}, map[string]string{
 			"owner_id": testAccount,
 		}, []inventory.Link{memberOf("vpc-1")}),
@@ -273,15 +334,27 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"state":             "failed",
 		}, []inventory.Link{memberOf("vpc-2"), usesSubnet("subnet-3")}),
 		resource(TypeSecurityGroup, "sg-1", "arn:aws:ec2:eu-west-1:111122223333:security-group/sg-1", map[string]string{"Name": "web"}, map[string]string{
-			"description": "http",
-			"group_name":  "web",
-			"owner_id":    testAccount,
+			"description":          "http",
+			"egress_rule_count":    "1",
+			"egress_1_destination": "0.0.0.0/0",
+			"egress_1_protocol":    "-1",
+			"group_name":           "web",
+			"ingress_rule_count":   "1",
+			"ingress_1_from_port":  "443",
+			"ingress_1_protocol":   "tcp",
+			"ingress_1_source":     "0.0.0.0/0",
+			"ingress_1_to_port":    "443",
+			"owner_id":             testAccount,
 		}, []inventory.Link{memberOf("vpc-1")}),
 		resource(TypeSecurityGroup, "sg-2", "arn:aws:ec2:us-east-1:111122223333:security-group/sg-2", nil, map[string]string{
-			"group_name": "classic",
+			"egress_rule_count":  "0",
+			"group_name":         "classic",
+			"ingress_rule_count": "0",
 		}, nil),
 		resource(TypeSecurityGroup, "sg-3", "arn:aws:ec2:us-east-1:111122223333:security-group/sg-3", nil, map[string]string{
-			"group_name": "db",
+			"egress_rule_count":  "0",
+			"group_name":         "db",
+			"ingress_rule_count": "0",
 		}, []inventory.Link{memberOf("vpc-2")}),
 	}}
 	if !reflect.DeepEqual(got, want) {
@@ -306,9 +379,20 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 	assertTokens(t, "DescribeInternetGateways", client.internetGateways.tokens, "internet-gateways-page-2")
 	assertTokens(t, "DescribeNatGateways", client.natGateways.tokens, "nat-gateways-page-2")
 	assertTokens(t, "DescribeSecurityGroups", client.securityGroups.tokens, "security-groups-page-2")
+	assertTokens(t, "DescribeFlowLogs", client.flowLogs.tokens, "flow-logs-page-2")
+
+	wantAttributes := []string{
+		"vpc-1 enableDnsHostnames", "vpc-1 enableDnsSupport",
+		"vpc-2 enableDnsHostnames", "vpc-2 enableDnsSupport",
+	}
+	if !reflect.DeepEqual(client.vpcAttributes, wantAttributes) {
+		t.Fatalf("VPC attribute reads %v, want %v", client.vpcAttributes, wantAttributes)
+	}
 
 	wantCalls := []string{
 		"DescribeVpcs", "DescribeVpcs",
+		"DescribeVpcAttribute", "DescribeVpcAttribute", "DescribeVpcAttribute", "DescribeVpcAttribute",
+		"DescribeFlowLogs", "DescribeFlowLogs",
 		"DescribeSubnets", "DescribeSubnets",
 		"DescribeRouteTables", "DescribeRouteTables",
 		"DescribeInternetGateways", "DescribeInternetGateways",
@@ -347,28 +431,37 @@ func TestCollectDropsAPartialPage(t *testing.T) {
 	if !reflect.DeepEqual(got, inventory.Inventory{}) {
 		t.Fatalf("collect returned %#v on error", got)
 	}
-	wantCalls := []string{"DescribeVpcs", "DescribeSubnets", "DescribeSubnets"}
+	wantCalls := []string{"DescribeVpcs", "DescribeVpcAttribute", "DescribeVpcAttribute", "DescribeFlowLogs", "DescribeSubnets", "DescribeSubnets"}
 	if !reflect.DeepEqual(client.calls, wantCalls) {
 		t.Fatalf("calls %v, want %v", client.calls, wantCalls)
 	}
 }
 
 func TestCollectReportsAPIError(t *testing.T) {
+	vpcReads := []string{"DescribeVpcs", "DescribeVpcAttribute", "DescribeVpcAttribute", "DescribeFlowLogs"}
 	cases := []struct {
-		op    string
-		text  string
-		calls []string
+		op       string
+		failCall int
+		text     string
+		calls    []string
 	}{
 		{op: "DescribeVpcs", text: "describe vpcs", calls: []string{"DescribeVpcs"}},
-		{op: "DescribeSubnets", text: "describe subnets", calls: []string{"DescribeVpcs", "DescribeSubnets"}},
-		{op: "DescribeRouteTables", text: "describe route tables", calls: []string{"DescribeVpcs", "DescribeSubnets", "DescribeRouteTables"}},
-		{op: "DescribeInternetGateways", text: "describe internet gateways", calls: []string{"DescribeVpcs", "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways"}},
-		{op: "DescribeNatGateways", text: "describe nat gateways", calls: []string{"DescribeVpcs", "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways", "DescribeNatGateways"}},
-		{op: "DescribeSecurityGroups", text: "describe security groups", calls: []string{"DescribeVpcs", "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways", "DescribeNatGateways", "DescribeSecurityGroups"}},
+		{op: "DescribeVpcAttribute", text: "describe vpc attribute enableDnsHostnames for vpc-1", calls: []string{"DescribeVpcs", "DescribeVpcAttribute"}},
+		{op: "DescribeVpcAttribute", failCall: 1, text: "describe vpc attribute enableDnsSupport for vpc-1", calls: []string{"DescribeVpcs", "DescribeVpcAttribute", "DescribeVpcAttribute"}},
+		{op: "DescribeFlowLogs", text: "describe flow logs", calls: vpcReads},
+		{op: "DescribeSubnets", text: "describe subnets", calls: append(slices.Clone(vpcReads), "DescribeSubnets")},
+		{op: "DescribeRouteTables", text: "describe route tables", calls: append(slices.Clone(vpcReads), "DescribeSubnets", "DescribeRouteTables")},
+		{op: "DescribeInternetGateways", text: "describe internet gateways", calls: append(slices.Clone(vpcReads), "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways")},
+		{op: "DescribeNatGateways", text: "describe nat gateways", calls: append(slices.Clone(vpcReads), "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways", "DescribeNatGateways")},
+		{op: "DescribeSecurityGroups", text: "describe security groups", calls: append(slices.Clone(vpcReads), "DescribeSubnets", "DescribeRouteTables", "DescribeInternetGateways", "DescribeNatGateways", "DescribeSecurityGroups")},
 	}
 	for _, tc := range cases {
-		t.Run(tc.op, func(t *testing.T) {
-			client := &fakeAPI{failOp: tc.op}
+		t.Run(tc.text, func(t *testing.T) {
+			client := &fakeAPI{
+				failOp:   tc.op,
+				failCall: tc.failCall,
+				vpcs:     pages[ec2types.Vpc]{items: [][]ec2types.Vpc{{{VpcId: aws.String("vpc-1")}}}},
+			}
 			got, err := collect(context.Background(), client, awsread.Caller{AccountID: testAccount, Region: testRegion})
 			if !errors.Is(err, errAPI) {
 				t.Fatalf("collect error %v does not wrap %v", err, errAPI)
@@ -489,6 +582,7 @@ func TestDiscoverReadsWithNoWrite(t *testing.T) {
 		"DescribeInternetGateways",
 		"DescribeNatGateways",
 		"DescribeSecurityGroups",
+		"DescribeFlowLogs",
 	} {
 		if saw[action] == 0 {
 			t.Fatalf("actions %v do not include %s", client.actions, action)
@@ -594,6 +688,46 @@ type fakeAPI struct {
 	internetGateways pages[ec2types.InternetGateway]
 	natGateways      pages[ec2types.NatGateway]
 	securityGroups   pages[ec2types.SecurityGroup]
+	flowLogs         pages[ec2types.FlowLog]
+
+	// dns maps a VPC ID to the DNS host names value and the DNS support value.
+	// A nil value sends no value for that attribute.
+	dns           map[string][2]*bool
+	vpcAttributes []string
+	vpcAttrCalls  int
+}
+
+func (f *fakeAPI) DescribeVpcAttribute(_ context.Context, in *ec2.DescribeVpcAttributeInput, _ ...func(*ec2.Options)) (*ec2.DescribeVpcAttributeOutput, error) {
+	f.vpcAttributes = append(f.vpcAttributes, aws.ToString(in.VpcId)+" "+string(in.Attribute))
+	f.vpcAttrCalls++
+	if err := f.hit("DescribeVpcAttribute", f.vpcAttrCalls-1); err != nil {
+		return nil, err
+	}
+	values := f.dns[aws.ToString(in.VpcId)]
+	out := &ec2.DescribeVpcAttributeOutput{VpcId: in.VpcId}
+	switch in.Attribute {
+	case ec2types.VpcAttributeNameEnableDnsHostnames:
+		if values[0] != nil {
+			out.EnableDnsHostnames = &ec2types.AttributeBooleanValue{Value: values[0]}
+		}
+	case ec2types.VpcAttributeNameEnableDnsSupport:
+		if values[1] != nil {
+			out.EnableDnsSupport = &ec2types.AttributeBooleanValue{Value: values[1]}
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeAPI) DescribeFlowLogs(_ context.Context, in *ec2.DescribeFlowLogsInput, _ ...func(*ec2.Options)) (*ec2.DescribeFlowLogsOutput, error) {
+	var token *string
+	if in != nil {
+		token = in.NextToken
+	}
+	items, next := f.flowLogs.next(token, "flow-logs-page-2")
+	if err := f.hit("DescribeFlowLogs", f.flowLogs.n-1); err != nil {
+		return nil, err
+	}
+	return &ec2.DescribeFlowLogsOutput{FlowLogs: items, NextToken: next}, nil
 }
 
 func (f *fakeAPI) DescribeVpcs(_ context.Context, in *ec2.DescribeVpcsInput, _ ...func(*ec2.Options)) (*ec2.DescribeVpcsOutput, error) {
