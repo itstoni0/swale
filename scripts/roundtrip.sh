@@ -18,9 +18,6 @@ export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_REGION=us-east-1
 export AWS_DEFAULT_REGION=us-east-1 AWS_EC2_METADATA_DISABLED=true
 export AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_CONFIG_FILE=/dev/null AWS_PAGER=""
 export TG_TF_PATH=terraform
-# check_unit uses this filter from each unit directory.
-filter="$(pwd -P)/scripts/import-only.jq"
-scripts/import-only-check.sh
 scripts/emulator-smoke.sh
 go build -o "$out/swale" ./cmd/swale
 cp -R testdata/sample-repo "$out/repo"
@@ -154,8 +151,6 @@ aws --endpoint-url "$endpoint" ecs create-service --cluster "$ecs_name" --servic
 
 # check_unit plans one generated unit.
 # The plan must import only the given ID and must change nothing.
-# scripts/import-only.jq allows one provider-only update of aws_ecs_service.
-# That update changes only force_new_deployment and wait_for_steady_state, each from null to false.
 # The optional fourth argument is the number of import blocks with that ID. The default is 1.
 # The optional fifth argument is the address of one local resource that the plan can create.
 # A local resource, for example time_sleep, makes no AWS call.
@@ -168,7 +163,11 @@ check_unit() {
     terragrunt validate
     terragrunt plan -input=false -out="$out/$label.tfplan"
     terragrunt show -json "$out/$label.tfplan" >"$out/$label.plan.json"
-    if ! jq -e --arg id "$id" --argjson n "$imports" --arg local "$local_create" -f "$filter" "$out/$label.plan.json"; then
+    if ! jq -e --arg id "$id" --argjson n "$imports" --arg local "$local_create" '
+      ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [range($n) | $id])
+      and all(.resource_changes[]; .change.actions == ["no-op"]
+        or ($local != "" and .address == $local and .change.actions == ["create"]))
+    ' "$out/$label.plan.json"; then
       # Show each change and the names of the attributes that change.
       # The output does not show attribute values.
       jq '[.resource_changes[] | select(.change.actions != ["no-op"] or (.change.importing | not)) | {

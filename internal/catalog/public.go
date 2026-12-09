@@ -258,14 +258,8 @@ var publicMapping = Mapping{
 				{To: "create_iam_role", Type: TypeBool, Literal: "false"},
 				{To: "create_infrastructure_iam_role", Type: TypeBool, Literal: "false"},
 				{To: "enable_autoscaling", Type: TypeBool, Literal: "false"},
-				// The provider does not read force_new_deployment or wait_for_steady_state when it imports a service.
-				// Each value is null after the import, and no unit value is null:
-				// the module makes force_new_deployment not nullable, and the provider default of wait_for_steady_state is false.
-				// Thus the plan updates each value from null to false.
-				// An apply of that update calls UpdateService with the current settings of the service.
-				// The module default true would also start a new deployment, so the unit uses false.
-				// scripts/import-only.jq allows only this update.
-				// Provider v6.75.0, file internal/service/ecs/service.go, functions resourceServiceImport and resourceServiceFlatten.
+				// The provider does not read force_new_deployment.
+				// The module default true plans an update after the import.
 				{To: "force_new_deployment", Type: TypeBool, Literal: "false"},
 			},
 		},
