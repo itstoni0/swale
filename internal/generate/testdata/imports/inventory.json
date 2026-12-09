@@ -101,14 +101,23 @@
       "id": "cluster/app",
       "managed": "unmanaged",
       "attributes": {
-        "load_balancer_bindings": "{\"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}}"
+        "load_balancer_bindings": "{\"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}}",
+        "enable_ecs_managed_tags": "false",
+        "deployment_minimum_healthy_percent": "50",
+        "deployment_maximum_percent": "200"
       }
     },
     {
       "type": "aws_ecs_cluster",
       "id": "demo",
       "managed": "unmanaged",
-      "attributes": {},
+      "attributes": {
+        "capacity_provider_1": "FARGATE",
+        "capacity_provider_count": "1",
+        "configuration": "{}",
+        "container_insights": "disabled",
+        "default_capacity_provider_strategy": "[{\"capacity_provider\":\"FARGATE\",\"weight\":1,\"base\":0}]"
+      },
       "region": "us-east-1"
     },
     {

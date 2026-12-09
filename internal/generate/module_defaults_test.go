@@ -8,6 +8,7 @@ import (
 
 	"github.com/itstoni0/swale/internal/catalog"
 	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/discover/ecs"
 	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/rds"
 	"github.com/itstoni0/swale/internal/discover/s3"
@@ -25,6 +26,12 @@ type moduleDefault struct {
 	input     string
 	// constant is the HCL value of a constant input.
 	constant string
+	// values maps each discovered value to the HCL value of the input.
+	// A nil map means the discovered values true and false, which the unit copies.
+	values map[string]string
+	// bad is a discovered value that does not convert.
+	// An empty bad means "yes".
+	bad string
 }
 
 // moduleDefaults lists each input of this kind in the public catalog.
@@ -62,6 +69,61 @@ var moduleDefaults = []moduleDefault{
 	{resourceType: network.TypeVPC, input: "manage_default_security_group", constant: "false"},
 	{resourceType: network.TypeVPC, input: "manage_default_network_acl", constant: "false"},
 	{resourceType: network.TypeVPC, input: "manage_default_route_table", constant: "false"},
+	// The ecs cluster module v7.7.0 creates a log group, an IAM policy, an IAM role, an instance profile, and a security group.
+	// None of these resources is part of an existing cluster.
+	{resourceType: ecs.TypeCluster, input: "create_cloudwatch_log_group", constant: "false"},
+	{resourceType: ecs.TypeCluster, input: "create_task_exec_policy", constant: "false"},
+	{resourceType: ecs.TypeCluster, input: "create_infrastructure_iam_role", constant: "false"},
+	{resourceType: ecs.TypeCluster, input: "create_node_iam_instance_profile", constant: "false"},
+	{resourceType: ecs.TypeCluster, input: "create_security_group", constant: "false"},
+	// The ecs cluster module v7.7.0 turns on Container Insights.
+	{resourceType: ecs.TypeCluster, attribute: "container_insights", input: "setting", values: map[string]string{
+		"disabled": `[{ name = "containerInsights", value = "disabled" }]`,
+		"enabled":  `[{ name = "containerInsights", value = "enabled" }]`,
+		"enhanced": `[{ name = "containerInsights", value = "enhanced" }]`,
+	}},
+	// The ecs cluster module v7.7.0 sets an execute command log configuration with a placeholder log group.
+	// A cluster with no configuration needs null.
+	{resourceType: ecs.TypeCluster, attribute: "configuration", input: "configuration", values: map[string]string{
+		`{}`: `null`,
+		`{"execute_command_configuration":{"logging":"DEFAULT"}}`: `{ execute_command_configuration = { logging = "DEFAULT" } }`,
+		`{"execute_command_configuration":{"kms_key_id":"key-1","log_configuration":{"cloud_watch_encryption_enabled":true,"cloud_watch_log_group_name":"exec","s3_bucket_encryption_enabled":false,"s3_bucket_name":"logs","s3_key_prefix":"exec/"},"logging":"OVERRIDE"},"managed_storage_configuration":{"fargate_ephemeral_storage_kms_key_id":"key-2","kms_key_id":"key-3"}}`: `{ execute_command_configuration = { kms_key_id = "key-1" log_configuration = { cloud_watch_encryption_enabled = true, cloud_watch_log_group_name = "exec", s3_bucket_encryption_enabled = false, s3_bucket_name = "logs", s3_key_prefix = "exec/" } logging = "OVERRIDE" } managed_storage_configuration = { fargate_ephemeral_storage_kms_key_id = "key-2", kms_key_id = "key-3" } }`,
+	}},
+	// The ecs cluster module v7.7.0 always creates aws_ecs_cluster_capacity_providers.
+	// The unit imports it, so the unit needs the discovered providers and strategy.
+	{resourceType: ecs.TypeCluster, attribute: "default_capacity_provider_strategy", input: "default_capacity_provider_strategy", values: map[string]string{
+		`[]`: `{}`,
+		`[{"capacity_provider":"FARGATE","weight":1,"base":2},{"capacity_provider":"FARGATE_SPOT","weight":3,"base":0}]`: `{ FARGATE = { base = 2, weight = 1 } FARGATE_SPOT = { base = 0, weight = 3 } }`,
+	}},
+	{resourceType: ecs.TypeCluster, attribute: "capacity_provider_1", input: "cluster_capacity_providers", values: map[string]string{
+		"FARGATE": `["FARGATE"]`,
+	}, bad: inventory.Redacted},
+	// The ecs service module v7.7.0 creates an IAM role, an autoscaling target, and an infrastructure IAM role.
+	// None of these resources is part of an existing service.
+	{resourceType: ecs.TypeService, input: "create_iam_role", constant: "false"},
+	{resourceType: ecs.TypeService, input: "enable_autoscaling", constant: "false"},
+	{resourceType: ecs.TypeService, input: "create_infrastructure_iam_role", constant: "false"},
+	// On import, the provider stores task_definition as family:revision, because the prior value is not an ARN.
+	// An ARN in the unit plans an update after the import.
+	{resourceType: ecs.TypeService, attribute: "task_definition", input: "task_definition_arn", values: map[string]string{
+		"arn:aws:ecs:us-east-1:111122223333:task-definition/web-app_1:12":     `"web-app_1:12"`,
+		"arn:aws-us-gov:ecs:us-gov-west-1:111122223333:task-definition/web:3": `"web:3"`,
+		"web:3": `"web:3"`,
+	}},
+	// The provider does not read force_new_deployment on import.
+	// With false, the roundtrip plan of the service shows only the import.
+	// With the module default true, each later update starts a new deployment.
+	{resourceType: ecs.TypeService, input: "force_new_deployment", constant: "false"},
+	// The ecs service module v7.7.0 sets enable_ecs_managed_tags to true. AWS uses false.
+	{resourceType: ecs.TypeService, attribute: "enable_ecs_managed_tags", input: "enable_ecs_managed_tags"},
+	// The ecs service module v7.7.0 sets deployment_minimum_healthy_percent to 66. AWS uses 100.
+	{resourceType: ecs.TypeService, attribute: "deployment_minimum_healthy_percent", input: "deployment_minimum_healthy_percent", values: map[string]string{
+		"0": "0", "50": "50", "100": "100",
+	}},
+	// The module and AWS both use 200. Discovery reads the value, so a service with another value keeps it.
+	{resourceType: ecs.TypeService, attribute: "deployment_maximum_percent", input: "deployment_maximum_percent", values: map[string]string{
+		"150": "150", "200": "200",
+	}},
 }
 
 // TestModuleDefaultsUseDiscoveredValues checks each input in moduleDefaults.
@@ -69,19 +131,22 @@ var moduleDefaults = []moduleDefault{
 // Each discovered setting is checked with true and with false.
 func TestModuleDefaultsUseDiscoveredValues(t *testing.T) {
 	for _, tc := range moduleDefaults {
-		values := []string{"true", "false"}
-		if tc.attribute == "" {
-			values = []string{tc.constant}
+		values := tc.values
+		switch {
+		case tc.attribute == "":
+			values = map[string]string{"": tc.constant}
+		case values == nil:
+			values = map[string]string{"true": "true", "false": "false"}
 		}
-		for _, value := range values {
+		for value, want := range values {
 			t.Run(tc.resourceType+"/"+tc.input+"="+value, func(t *testing.T) {
 				res := moduleDefaultResource(tc.resourceType)
 				if tc.attribute != "" {
 					res.Attributes[tc.attribute] = value
 				}
 				text := writeOne(t, res)
-				if !hasAssign(text, tc.input, value) {
-					t.Fatalf("unit does not set %s = %s\n%s", tc.input, value, text)
+				if !hasAssign(text, tc.input, want) {
+					t.Fatalf("unit does not set %s = %s\n%s", tc.input, want, text)
 				}
 			})
 		}
@@ -115,8 +180,12 @@ func TestModuleDefaultsRefuseBadValues(t *testing.T) {
 		if tc.attribute == "" {
 			continue
 		}
+		bad := tc.bad
+		if bad == "" {
+			bad = "yes"
+		}
 		res := moduleDefaultResource(tc.resourceType)
-		res.Attributes[tc.attribute] = "yes"
+		res.Attributes[tc.attribute] = bad
 		_, err := generate.Write(t.TempDir(), inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public())
 		if !errors.Is(err, generate.ErrConvert) {
 			t.Fatalf("%s %s: err = %v, want ErrConvert", tc.resourceType, tc.attribute, err)
@@ -136,7 +205,11 @@ func moduleDefaultTypes() []string {
 }
 
 func moduleDefaultResource(resourceType string) inventory.Resource {
-	res := resource(resourceType, "demo", inventory.StatusUnmanaged, map[string]string{}, nil)
+	id := "demo"
+	if resourceType == ecs.TypeService {
+		id = "demo/app"
+	}
+	res := resource(resourceType, id, inventory.StatusUnmanaged, map[string]string{}, nil)
 	if resourceType == alb.TypeLoadBalancer {
 		res.ARN = "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/demo/aabbccddeeff0011"
 	}

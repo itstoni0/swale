@@ -57,7 +57,14 @@ func TestEmulatorDiscoversECS(t *testing.T) {
 		deleteCluster(clean, rawECS, cluster)
 	})
 
-	if _, err := rawECS.CreateCluster(ctx, &awsecs.CreateClusterInput{ClusterName: aws.String(cluster)}); err != nil {
+	// The cluster turns off Container Insights. The ecs cluster module turns it on by default.
+	if _, err := rawECS.CreateCluster(ctx, &awsecs.CreateClusterInput{
+		ClusterName: aws.String(cluster),
+		Settings: []ecstypes.ClusterSetting{{
+			Name:  ecstypes.ClusterSettingNameContainerInsights,
+			Value: aws.String("disabled"),
+		}},
+	}); err != nil {
 		t.Fatalf("create cluster: %v", err)
 	}
 	registered, err := rawECS.RegisterTaskDefinition(ctx, &awsecs.RegisterTaskDefinitionInput{
@@ -94,6 +101,11 @@ func TestEmulatorDiscoversECS(t *testing.T) {
 		TaskDefinition: aws.String(taskARN),
 		DesiredCount:   aws.Int32(1),
 		LaunchType:     ecstypes.LaunchTypeFargate,
+		// The ecs service module uses 66 by default. AWS uses 100.
+		DeploymentConfiguration: &ecstypes.DeploymentConfiguration{
+			MinimumHealthyPercent: aws.Int32(50),
+			MaximumPercent:        aws.Int32(150),
+		},
 		NetworkConfiguration: &ecstypes.NetworkConfiguration{
 			AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{
 				Subnets:        []string{subnetID},
@@ -116,9 +128,17 @@ func TestEmulatorDiscoversECS(t *testing.T) {
 	if foundCluster.Type != TypeCluster || foundCluster.Account != emulatorAccount || foundCluster.Managed != inventory.StatusUnknown {
 		t.Fatalf("cluster %#v", foundCluster)
 	}
+	if foundCluster.Attributes["container_insights"] != "disabled" || foundCluster.Attributes["configuration"] != "{}" {
+		t.Fatalf("cluster settings %#v", foundCluster.Attributes)
+	}
 	foundService := resourceByID(t, got, cluster+"/"+service)
 	if foundService.Type != TypeService {
 		t.Fatalf("service %#v", foundService)
+	}
+	if foundService.Attributes["enable_ecs_managed_tags"] != "false" ||
+		foundService.Attributes["deployment_minimum_healthy_percent"] != "50" ||
+		foundService.Attributes["deployment_maximum_percent"] != "150" {
+		t.Fatalf("service settings %#v", foundService.Attributes)
 	}
 	if !hasLink(foundService, network.RelationUses, network.TypeSubnet, subnetID) {
 		t.Fatalf("service links %#v", foundService.Links)

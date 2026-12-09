@@ -11,8 +11,8 @@ For AWS discovery, configure a role with the [read-only IAM policy](docs/iam-rea
 For a local example, install [AWS Emulator](docs/aws-emulator.md) version 1.0.385.
 Start it in a separate terminal with `aws-emulator --telemetry off --auth off`.
 From the checkout, run the following commands.
-The script creates two subnets, one application load balancer, one DB instance, and one security group in the emulator.
-The load balancer, the DB instance, and the security group use values that differ from the module defaults.
+The script creates two subnets, one application load balancer, one DB instance, one security group, one ECS cluster, and one ECS service in the emulator.
+The load balancer, the DB instance, the security group, the cluster, and the service use values that differ from the module defaults.
 The security group has ingress and egress rules that differ from the AWS defaults.
 A generated security group unit turns off exclusive rules, so an apply does not remove an existing rule.
 The script also creates two S3 buckets.
@@ -21,8 +21,9 @@ The other bucket has none of these.
 The script also creates one VPC with no tags.
 AWS gives this VPC a default security group, a default network ACL, and a main route table.
 The script then discovers the fixtures, checks the sample repository, grades the inventory, generates units, and checks each fixture plan.
-Each plan must show only the import.
+Each plan must show only imports.
 The unit for the first bucket also imports the versioning, the public access block, and the bucket policy.
+The ECS cluster plan can also create one `time_sleep` resource, which makes no AWS call.
 
 ```sh
 work=$(mktemp -d)
