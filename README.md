@@ -24,6 +24,11 @@ The script then discovers the fixtures, checks the sample repository, grades the
 Each plan must show only imports.
 The unit for the first bucket also imports the versioning, the public access block, and the bucket policy.
 The ECS cluster plan can also create one `time_sleep` resource, which makes no AWS call.
+The ECS service plan can also update `force_new_deployment` and `wait_for_steady_state`, each from null to `false`.
+The AWS provider does not read these two values when it imports a service, so no unit value matches the imported state.
+If you apply this update, the provider calls `UpdateService` with the current settings of the service.
+Any other change, any other value, or any other resource type fails the check.
+`scripts/import-only.jq` holds this check, and `scripts/import-only-check.sh` tests it with sample plans.
 
 ```sh
 work=$(mktemp -d)
