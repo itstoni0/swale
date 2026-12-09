@@ -258,8 +258,11 @@ var publicMapping = Mapping{
 				{To: "create_iam_role", Type: TypeBool, Literal: "false"},
 				{To: "create_infrastructure_iam_role", Type: TypeBool, Literal: "false"},
 				{To: "enable_autoscaling", Type: TypeBool, Literal: "false"},
-				// The provider does not read force_new_deployment.
-				// The module default true plans an update after the import.
+				// The provider does not read force_new_deployment on import or on read.
+				// Provider v6.75.0, file internal/service/ecs/service.go, functions resourceServiceImport and resourceServiceFlatten.
+				// With false, the roundtrip plan of the service shows only the import.
+				// Each later update sends this value as ForceNewDeployment to UpdateService (resourceServiceUpdate).
+				// The module default true would then start a new deployment with each update, so the unit uses false.
 				{To: "force_new_deployment", Type: TypeBool, Literal: "false"},
 			},
 		},

@@ -110,8 +110,9 @@ var moduleDefaults = []moduleDefault{
 		"arn:aws-us-gov:ecs:us-gov-west-1:111122223333:task-definition/web:3": `"web:3"`,
 		"web:3": `"web:3"`,
 	}},
-	// The provider does not read force_new_deployment.
-	// The module default true plans an update after the import.
+	// The provider does not read force_new_deployment on import.
+	// With false, the roundtrip plan of the service shows only the import.
+	// With the module default true, each later update starts a new deployment.
 	{resourceType: ecs.TypeService, input: "force_new_deployment", constant: "false"},
 	// The ecs service module v7.7.0 sets enable_ecs_managed_tags to true. AWS uses false.
 	{resourceType: ecs.TypeService, attribute: "enable_ecs_managed_tags", input: "enable_ecs_managed_tags"},
