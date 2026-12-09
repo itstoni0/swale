@@ -10,6 +10,7 @@ import (
 	"github.com/itstoni0/swale/internal/discover/alb"
 	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/rds"
+	"github.com/itstoni0/swale/internal/discover/s3"
 	"github.com/itstoni0/swale/internal/generate"
 	"github.com/itstoni0/swale/internal/inventory"
 )
@@ -53,6 +54,9 @@ var moduleDefaults = []moduleDefault{
 	// The unit gives no rules, so an apply removes each existing rule of the group.
 	// The constant false keeps the existing rules out of the unit.
 	{resourceType: network.TypeSecurityGroup, input: "enable_exclusive_rules", constant: "false"},
+	// The import cannot read skip_destroy for the public access block.
+	// The s3-bucket module v5.18.0 sets skip_destroy_public_access_block to true, so the plan shows an update.
+	{resourceType: s3.TypeBucket, input: "skip_destroy_public_access_block", constant: "false"},
 }
 
 // TestModuleDefaultsUseDiscoveredValues checks each input in moduleDefaults.

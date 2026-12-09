@@ -116,6 +116,26 @@ var publicMapping = Mapping{
 				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets", Type: TypeBool, Convert: ConvertBool},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// skip_destroy_public_access_block defaults to true.
+				// The provider stores skip_destroy only in the state, and an import cannot read it.
+				// A true value plans an update of the imported public access block.
+				// With false, a destroy of the unit removes the public access block before it removes the bucket.
+				// To keep the block on a destroy, set skip_destroy_public_access_block to true after the import.
+				{To: "skip_destroy_public_access_block", Type: TypeBool, Literal: "false"},
+			},
+			// The module creates these resources from the unit inputs.
+			// Tag v5.18.0, file main.tf.
+			Children: []Child{
+				// aws_s3_bucket_versioning uses count when the versioning map is not empty.
+				// The unit sets versioning only when discovery reads a versioning status.
+				{Address: "aws_s3_bucket_versioning.this[0]", When: "attribute:versioning"},
+				// aws_s3_bucket_public_access_block uses count when attach_public_policy is true.
+				// attach_public_policy defaults to true, so a bucket with no block needs false.
+				// Discovery stores public_access_block only when the bucket has a block.
+				{Address: "aws_s3_bucket_public_access_block.this[0]", When: "attribute:public_access_block", Switch: "attach_public_policy"},
+				// aws_s3_bucket_policy uses count when attach_policy is true.
+				// attach_policy defaults to false, and the module then ignores the policy input.
+				{Address: "aws_s3_bucket_policy.this[0]", When: "attribute:bucket_policy", Switch: "attach_policy"},
 			},
 		},
 		// aws_iam_role.this uses count.

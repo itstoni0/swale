@@ -40,6 +40,7 @@ var (
 	ErrSourceOnlyInput = errors.New("source entry with no address has an input")
 	ErrBadInput        = errors.New("module input is not valid")
 	ErrDuplicateInput  = errors.New("module input is duplicated")
+	ErrBadChild        = errors.New("child resource is not valid")
 )
 
 // exactVersion matches one exact version.
@@ -117,6 +118,28 @@ type Entry struct {
 	// Reason tells why the entry uses a raw provider resource.
 	// Reason also tells why a module entry has no address.
 	Reason string
+	// Children lists the other resources that the module creates from the unit inputs.
+	// Only a module entry with an address has children.
+	Children []Child
+}
+
+// Child is one more resource that the module creates in the same unit.
+// A unit imports a child that exists, so that the plan does not create it again.
+// A unit does not import a child that does not exist.
+// The import ID of a child is the import ID of the resource.
+type Child struct {
+	// Address is the child resource address inside the module.
+	Address string
+	// When is attribute:<name>.
+	// Discovery stores this attribute only when the child resource exists.
+	// The child exists when the attribute is present and not empty.
+	// An empty When means that the module always creates the child, so the unit always imports it.
+	When string
+	// Switch is the bool module input that turns the child on or off.
+	// The unit sets Switch to true when the child exists and to false when it does not exist.
+	// Switch is empty when the module creates the child only from an input that the unit leaves out when the child does not exist.
+	// A child with an empty When has no Switch.
+	Switch string
 }
 
 // Input maps one inventory value to one module input.
@@ -212,7 +235,7 @@ func validateEntry(resourceType string, entry Entry) error {
 }
 
 func validateRaw(resourceType string, entry Entry) error {
-	if entry.Version != "" {
+	if entry.Version != "" || len(entry.Children) != 0 {
 		return wrap(resourceType, ErrRawField)
 	}
 	if err := validateInputs(resourceType, entry.Inputs); err != nil {
@@ -244,6 +267,9 @@ func validateModule(resourceType string, entry Entry) error {
 		if len(entry.Inputs) != 0 {
 			return wrap(resourceType, ErrSourceOnlyInput)
 		}
+		if len(entry.Children) != 0 {
+			return wrap(resourceType, ErrBadChild)
+		}
 		return nil
 	}
 	if entry.Reason != "" {
@@ -252,7 +278,49 @@ func validateModule(resourceType string, entry Entry) error {
 	if err := validateAddress(resourceType, entry.Address); err != nil {
 		return err
 	}
-	return validateInputs(resourceType, entry.Inputs)
+	if err := validateInputs(resourceType, entry.Inputs); err != nil {
+		return err
+	}
+	return validateChildren(resourceType, entry)
+}
+
+// validWhen reports whether the When and Switch fields of a child agree.
+func validWhen(child Child) bool {
+	if child.When == "" {
+		return child.Switch == ""
+	}
+	return attributeFrom.MatchString(child.When)
+}
+
+// validateChildren checks the child resources of a module entry.
+// Each child address is unique and is not the entry address.
+// Each switch is unique and is not the name of an input.
+func validateChildren(resourceType string, entry Entry) error {
+	addresses := map[string]struct{}{entry.Address: {}}
+	switches := make(map[string]struct{}, len(entry.Inputs)+len(entry.Children))
+	for _, input := range entry.Inputs {
+		switches[input.To] = struct{}{}
+	}
+	for i, child := range entry.Children {
+		if !exactAddress.MatchString(child.Address) || !validWhen(child) {
+			return wrap(resourceType, fmt.Errorf("child %d: %w", i, ErrBadChild))
+		}
+		if _, ok := addresses[child.Address]; ok {
+			return wrap(resourceType, fmt.Errorf("child %d: %w", i, ErrBadChild))
+		}
+		addresses[child.Address] = struct{}{}
+		if child.Switch == "" {
+			continue
+		}
+		if !inputName.MatchString(child.Switch) {
+			return wrap(resourceType, fmt.Errorf("child %d: %w", i, ErrBadChild))
+		}
+		if _, ok := switches[child.Switch]; ok {
+			return wrap(resourceType, fmt.Errorf("child %d: %w", i, ErrDuplicateInput))
+		}
+		switches[child.Switch] = struct{}{}
+	}
+	return nil
 }
 
 func validateAddress(resourceType, address string) error {
@@ -448,5 +516,6 @@ func clone(m Mapping) Mapping {
 
 func cloneEntry(entry Entry) Entry {
 	entry.Inputs = slices.Clone(entry.Inputs)
+	entry.Children = slices.Clone(entry.Children)
 	return entry
 }

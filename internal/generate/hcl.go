@@ -32,7 +32,10 @@ type attrValue struct {
 
 var hclIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func unitFile(entry catalog.Entry, id string, inputs []attrValue, blocksInResource ...string) string {
+// unitFile renders one unit.
+// children lists the module child addresses to import with the same id.
+// A raw entry has no children.
+func unitFile(entry catalog.Entry, id string, children []string, inputs []attrValue, blocksInResource ...string) string {
 	if entry.Source == "" {
 		block := generateBlock("resource", "main.tf", rawBody(entry.Address, id, inputs, blocksInResource))
 		return renderFile([]string{
@@ -45,11 +48,19 @@ func unitFile(entry catalog.Entry, id string, inputs []attrValue, blocksInResour
 	if len(inputs) > 0 {
 		blocks = append(blocks, inputsBlock(inputs))
 	}
-	blocks = append(blocks, generateBlock("imports", "imports.tf", importBody(entry.Address, id)))
-	return renderFile([]string{
+	imports := make([]string, 0, 1+len(children))
+	for _, address := range append([]string{entry.Address}, children...) {
+		imports = append(imports, importBody(address, id))
+	}
+	blocks = append(blocks, generateBlock("imports", "imports.tf", strings.Join(imports, "\n\n")))
+	comments := []string{
 		"Generated unit.",
 		"This unit imports an existing resource.",
-	}, blocks)
+	}
+	if len(children) > 0 {
+		comments = append(comments, "The unit also imports the resources that the module creates for it.")
+	}
+	return renderFile(comments, blocks)
 }
 
 func stackFile(units []string) string {

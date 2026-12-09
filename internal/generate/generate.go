@@ -160,7 +160,7 @@ func plan(selected []inventory.Resource, mapping catalog.Mapping) ([]planned, Re
 					return nil, Report{}, err
 				}
 			}
-			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, attrs, blocks...)})
+			files = append(files, planned{rel: rel, body: unitFile(entry, importValue, childImports(res, entry), attrs, blocks...)})
 		}
 		if stack != "" {
 			slices.Sort(unitNames)

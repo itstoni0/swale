@@ -827,6 +827,123 @@ func TestValidateAcceptsTypedInputs(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsBadChildren(t *testing.T) {
+	good := catalog.Child{Address: "aws_s3_bucket_versioning.this[0]", When: "attribute:versioning"}
+	tests := []struct {
+		name  string
+		entry catalog.Entry
+		want  error
+	}{
+		{
+			name:  "raw entry",
+			entry: catalog.Entry{Address: "aws_s3_bucket.this", Reason: "raw", Children: []catalog.Child{good}},
+			want:  catalog.ErrRawField,
+		},
+		{
+			name:  "source only entry",
+			entry: catalog.Entry{Source: "https://example.com/s3.git", Version: "v1.2.3", Reason: "source only", Children: []catalog.Child{good}},
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "empty address",
+			entry: childEntry(catalog.Child{When: "attribute:versioning"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "bad address",
+			entry: childEntry(catalog.Child{Address: "aws_s3_bucket_versioning", When: "attribute:versioning"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "parent address",
+			entry: childEntry(catalog.Child{Address: "aws_s3_bucket.this[0]", When: "attribute:versioning"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "duplicate address",
+			entry: childEntry(good, catalog.Child{Address: good.Address, When: "attribute:mfa_delete"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "switch with no when",
+			entry: childEntry(catalog.Child{Address: good.Address, Switch: "attach"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "when is not an attribute",
+			entry: childEntry(catalog.Child{Address: good.Address, When: "id"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name:  "bad switch",
+			entry: childEntry(catalog.Child{Address: good.Address, When: "attribute:versioning", Switch: "Bad Switch"}),
+			want:  catalog.ErrBadChild,
+		},
+		{
+			name: "switch is an input",
+			entry: func() catalog.Entry {
+				entry := childEntry(catalog.Child{Address: good.Address, When: "attribute:versioning", Switch: "bucket"})
+				entry.Inputs = []catalog.Input{{From: "id", To: "bucket"}}
+				return entry
+			}(),
+			want: catalog.ErrDuplicateInput,
+		},
+		{
+			name: "duplicate switch",
+			entry: childEntry(
+				catalog.Child{Address: good.Address, When: "attribute:versioning", Switch: "attach"},
+				catalog.Child{Address: "aws_s3_bucket_policy.this[0]", When: "attribute:bucket_policy", Switch: "attach"},
+			),
+			want: catalog.ErrDuplicateInput,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mapping := catalog.Mapping{Name: "user", Entries: map[string]catalog.Entry{s3.TypeBucket: test.entry}}
+			err := catalog.Validate(mapping)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("error = %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsChildren(t *testing.T) {
+	entry := childEntry(
+		catalog.Child{Address: "aws_s3_bucket_versioning.this[0]", When: "attribute:versioning"},
+		catalog.Child{Address: "aws_s3_bucket_policy.this[0]", When: "attribute:bucket_policy", Switch: "attach_policy"},
+		// A child with no When is always imported.
+		catalog.Child{Address: "aws_s3_bucket_ownership_controls.this[0]"},
+	)
+	entry.Inputs = []catalog.Input{{From: "id", To: "bucket"}}
+	mapping := catalog.Mapping{Name: "user", Entries: map[string]catalog.Entry{s3.TypeBucket: entry}}
+	if err := catalog.Validate(mapping); err != nil {
+		t.Fatalf("validate children: %v", err)
+	}
+}
+
+func TestLookupCopiesChildren(t *testing.T) {
+	public := catalog.Public()
+	entry, ok := public.Lookup(s3.TypeBucket)
+	if !ok || len(entry.Children) == 0 {
+		t.Fatalf("bucket entry = %#v", entry)
+	}
+	entry.Children[0].Address = "aws_s3_bucket_policy.other[0]"
+	again, _ := public.Lookup(s3.TypeBucket)
+	if again.Children[0].Address == entry.Children[0].Address {
+		t.Fatal("lookup shares the children slice")
+	}
+}
+
+func childEntry(children ...catalog.Child) catalog.Entry {
+	return catalog.Entry{
+		Source:   "https://example.com/s3.git",
+		Version:  "v1.2.3",
+		Address:  "aws_s3_bucket.this[0]",
+		Children: children,
+	}
+}
+
 func typedMapping(input catalog.Input) catalog.Mapping {
 	return catalog.Mapping{
 		Name: "user",
@@ -1072,6 +1189,12 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "attribute:restrict_public_buckets", To: "restrict_public_buckets", Type: catalog.TypeBool, Convert: catalog.ConvertBool},
 				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
+				{To: "skip_destroy_public_access_block", Type: catalog.TypeBool, Literal: "false"},
+			},
+			Children: []catalog.Child{
+				{Address: "aws_s3_bucket_versioning.this[0]", When: "attribute:versioning"},
+				{Address: "aws_s3_bucket_public_access_block.this[0]", When: "attribute:public_access_block", Switch: "attach_public_policy"},
+				{Address: "aws_s3_bucket_policy.this[0]", When: "attribute:bucket_policy", Switch: "attach_policy"},
 			},
 		},
 		iam.TypeRole: {
