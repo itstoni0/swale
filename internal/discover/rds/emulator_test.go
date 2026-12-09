@@ -88,7 +88,7 @@ func TestEmulatorDiscoversDBInstance(t *testing.T) {
 	if db.Type != TypeDBInstance || db.Account != "000000000000" || db.Managed != inventory.StatusUnknown {
 		t.Fatalf("db instance %#v", db)
 	}
-	if db.Attributes["auto_minor_version_upgrade"] != "false" || db.Attributes["iam_database_authentication_enabled"] != "true" {
+	if db.Attributes["auto_minor_version_upgrade"] != "false" || db.Attributes["iam_database_authentication_enabled"] != "true" || db.Attributes["copy_tags_to_snapshot"] != "false" {
 		t.Fatalf("db instance attributes %#v", db.Attributes)
 	}
 	if !hasLink(db, network.RelationMemberOf, network.TypeVPC, vpcID) {

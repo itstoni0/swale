@@ -184,6 +184,7 @@ func instanceResource(item rdstypes.DBInstance, account, region string) (invento
 	attrs = addBool(attrs, "deletion_protection", item.DeletionProtection)
 	attrs = addBool(attrs, "auto_minor_version_upgrade", item.AutoMinorVersionUpgrade)
 	attrs = addBool(attrs, "iam_database_authentication_enabled", item.IAMDatabaseAuthenticationEnabled)
+	attrs = addBool(attrs, "copy_tags_to_snapshot", item.CopyTagsToSnapshot)
 	attrs = addList(attrs, "security_group", securityGroupIDs(item.VpcSecurityGroups))
 	if item.DBSubnetGroup != nil {
 		attrs = addString(attrs, "db_subnet_group", strings.TrimSpace(aws.ToString(item.DBSubnetGroup.DBSubnetGroupName)))

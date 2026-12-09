@@ -6,12 +6,17 @@ terraform {
 }
 
 inputs = {
-  allocated_storage = 20
-  engine            = "postgres"
-  identifier        = "demo"
-  instance_class    = "db.t3.micro"
-  region            = "us-east-1"
-  username          = "demo"
+  allocated_storage                   = 20
+  auto_minor_version_upgrade          = false
+  copy_tags_to_snapshot               = false
+  engine                              = "postgres"
+  iam_database_authentication_enabled = true
+  identifier                          = "demo"
+  instance_class                      = "db.t3.micro"
+  manage_master_user_password         = false
+  region                              = "us-east-1"
+  skip_final_snapshot                 = true
+  username                            = "demo"
 }
 
 generate "imports" {

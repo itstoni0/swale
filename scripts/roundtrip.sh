@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Use two unmanaged subnets in the emulator default VPC.
+# Create unmanaged fixtures in the emulator default VPC.
+# The fixtures are two subnets, one application load balancer, and one DB instance.
+# The load balancer and the DB instance use values that differ from the module defaults.
+# Each generated unit must plan only its import.
 set -euo pipefail
 out="${1:?supply a new output directory}"
 mkdir -p "$out"
@@ -26,20 +29,74 @@ ids=()
 for cidr in 172.31.252.0/28 172.31.253.0/28; do
   ids+=("$(aws --endpoint-url "$endpoint" ec2 create-subnet --vpc-id "$vpc" --cidr-block "$cidr" --query Subnet.SubnetId --output text)")
 done
+
+# The load balancer and the DB subnet group need subnets in two zones.
+zoned=()
+for pair in 172.31.250.0/28:us-east-1a 172.31.251.0/28:us-east-1b; do
+  zoned+=("$(aws --endpoint-url "$endpoint" ec2 create-subnet --vpc-id "$vpc" --cidr-block "${pair%%:*}" \
+    --availability-zone "${pair##*:}" --query Subnet.SubnetId --output text)")
+done
+
+# AWS turns off deletion protection and the invalid header drop for a new load balancer.
+# The alb module turns both on by default.
+lb_name=swale-roundtrip
+lb_arn="$(aws --endpoint-url "$endpoint" elbv2 create-load-balancer --name "$lb_name" --type application \
+  --scheme internal --subnets "${zoned[@]}" --query 'LoadBalancers[0].LoadBalancerArn' --output text)"
+aws --endpoint-url "$endpoint" elbv2 modify-load-balancer-attributes --load-balancer-arn "$lb_arn" --attributes \
+  Key=deletion_protection.enabled,Value=false \
+  Key=routing.http.drop_invalid_header_fields.enabled,Value=false >/dev/null
+
+# The rds module turns on automatic minor version upgrade and the snapshot tag copy by default.
+# The module turns off IAM database authentication by default.
+# The DB instance uses the other value for each of these settings.
+# The master password is random for each run. No file stores it.
+db_name=swale-roundtrip
+aws --endpoint-url "$endpoint" rds create-db-subnet-group --db-subnet-group-name "$db_name" \
+  --db-subnet-group-description "swale roundtrip" --subnet-ids "${zoned[@]}" >/dev/null
+aws --endpoint-url "$endpoint" rds create-db-instance --db-instance-identifier "$db_name" \
+  --db-instance-class db.t3.micro --engine postgres --allocated-storage 20 \
+  --master-username swale --master-user-password "$(openssl rand -hex 16)" \
+  --db-subnet-group-name "$db_name" --no-publicly-accessible \
+  --no-auto-minor-version-upgrade --no-copy-tags-to-snapshot \
+  --enable-iam-database-authentication >/dev/null
+
 "$out/swale" discover -repo "$out/repo/live" -dir "$out"
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
-for id in "${ids[@]}"; do
-  unit="$(find "$out/units" -type d -name "subnet-$id")"
+
+# check_unit plans one generated unit.
+# The plan must import only the given ID and must change nothing.
+check_unit() {
+  local name="$1" id="$2" label="$3" unit
+  unit="$(find "$out/units" -type d -name "$name")"
   (
-    cd "${unit:?missing generated subnet}"
+    cd "${unit:?missing generated unit $name}"
     terragrunt init -input=false
     terragrunt validate
-    terragrunt plan -input=false -out="$out/$id.tfplan"
-    terragrunt show -json "$out/$id.tfplan" >"$out/$id.plan.json"
-    jq -e --arg id "$id" '
+    terragrunt plan -input=false -out="$out/$label.tfplan"
+    terragrunt show -json "$out/$label.tfplan" >"$out/$label.plan.json"
+    if ! jq -e --arg id "$id" '
       ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [$id])
       and all(.resource_changes[]; .change.actions == ["no-op"])
-    ' "$out/$id.plan.json"
+    ' "$out/$label.plan.json"; then
+      # Show each change and the names of the attributes that change.
+      # The output does not show attribute values.
+      jq '[.resource_changes[] | select(.change.actions != ["no-op"] or (.change.importing | not)) | {
+        address,
+        actions: .change.actions,
+        importing: (.change.importing.id // null),
+        changed: (if (.change.before | type) == "object" and (.change.after | type) == "object"
+          then [.change.before as $b | .change.after | to_entries[] | select($b[.key] != .value) | .key]
+          else null end)
+      }]' "$out/$label.plan.json" >&2
+      echo "The plan for $name does not show only the import of $id." >&2
+      exit 1
+    fi
   )
+}
+
+for id in "${ids[@]}"; do
+  check_unit "subnet-$id" "$id" "$id"
 done
+check_unit "lb-$lb_name" "$lb_arn" "lb-$lb_name"
+check_unit "db_instance-$db_name" "$db_name" "db_instance-$db_name"
