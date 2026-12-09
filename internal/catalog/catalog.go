@@ -104,6 +104,8 @@ const (
 	ConvertECSInsights = "ecs_container_insights"
 	ConvertECSConfig   = "ecs_cluster_configuration"
 	ConvertECSStrategy = "ecs_capacity_provider_strategy"
+	// ConvertECSTaskRevision reads a task definition ARN and gives family:revision.
+	ConvertECSTaskRevision = "ecs_task_revision"
 )
 
 // Mapping is one catalog.
@@ -446,6 +448,8 @@ func convertMatches(input Input) bool {
 		return typ == TypeList && linkFrom.MatchString(input.From)
 	case ConvertECSInsights:
 		return typ == TypeList && attributeFrom.MatchString(input.From)
+	case ConvertECSTaskRevision:
+		return typ == TypeString && attributeFrom.MatchString(input.From)
 	case ConvertECSConfig, ConvertECSStrategy:
 		return typ == TypeMap && attributeFrom.MatchString(input.From)
 	default:

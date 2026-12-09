@@ -754,6 +754,16 @@ func TestValidateRejectsBadEntries(t *testing.T) {
 			want:    catalog.ErrBadInput,
 		},
 		{
+			name:    "task revision not a string",
+			mapping: typedMapping(catalog.Input{From: "attribute:task_definition", To: "task_definition_arn", Type: catalog.TypeList, Convert: catalog.ConvertECSTaskRevision}),
+			want:    catalog.ErrBadInput,
+		},
+		{
+			name:    "task revision from id",
+			mapping: typedMapping(catalog.Input{From: "id", To: "task_definition_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSTaskRevision}),
+			want:    catalog.ErrBadInput,
+		},
+		{
 			name:    "container insights not a list",
 			mapping: typedMapping(catalog.Input{From: "attribute:container_insights", To: "setting", Type: catalog.TypeString, Convert: catalog.ConvertECSInsights}),
 			want:    catalog.ErrBadInput,
@@ -861,6 +871,7 @@ func TestValidateAcceptsTypedInputs(t *testing.T) {
 					{From: "attribute:container_insights", To: "setting", Type: catalog.TypeList, Convert: catalog.ConvertECSInsights},
 					{From: "attribute:configuration", To: "configuration", Type: catalog.TypeMap, Convert: catalog.ConvertECSConfig},
 					{From: "attribute:default_capacity_provider_strategy", To: "default_capacity_provider_strategy", Type: catalog.TypeMap, Convert: catalog.ConvertECSStrategy},
+					{From: "attribute:task_definition", To: "task_definition_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSTaskRevision},
 				},
 			},
 		},
@@ -1286,7 +1297,7 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "attribute:launch_type", To: "launch_type", Type: catalog.TypeString},
 				{From: "attribute:desired_count", To: "desired_count", Type: catalog.TypeNumber, Convert: catalog.ConvertNumber},
 				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: catalog.TypeBool, Convert: catalog.ConvertEnabled},
-				{From: "attribute:task_definition", To: "task_definition_arn", Type: catalog.TypeString},
+				{From: "attribute:task_definition", To: "task_definition_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSTaskRevision},
 				{From: "attribute:cluster", To: "cluster_arn", Type: catalog.TypeString, Convert: catalog.ConvertECSCluster},
 				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
 				{From: "index:security_group", To: "security_group_ids", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},

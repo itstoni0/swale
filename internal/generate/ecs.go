@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,4 +167,27 @@ func objectOrEmpty(attrs []attrValue) any {
 		return lineValue{text: "{}"}
 	}
 	return objectValue{attrs: attrs}
+}
+
+// taskRevision matches family:revision.
+// A family has letters, numbers, hyphens, and underscores.
+var taskRevision = regexp.MustCompile(`^[A-Za-z0-9_-]+:[1-9][0-9]*$`)
+
+// taskDefinitionARN matches a task definition ARN and captures family:revision.
+var taskDefinitionARN = regexp.MustCompile(`^arn:[a-z-]+:ecs:[^:/]+:[^:/]+:task-definition/([^/]+)$`)
+
+// convertTaskRevision gives the task definition as family:revision.
+// The provider stores this form after an import.
+func convertTaskRevision(res inventory.Resource, input catalog.Input) (attrValue, bool, []string, error) {
+	value, keys, ok := attributeValue(res, input.From)
+	if !ok {
+		return attrValue{}, false, nil, nil
+	}
+	if match := taskDefinitionARN.FindStringSubmatch(value); match != nil {
+		value = match[1]
+	}
+	if !taskRevision.MatchString(value) {
+		return attrValue{}, false, nil, convertErr(res, input.To, "the text is not a task definition ARN or family:revision")
+	}
+	return attrValue{name: input.To, value: lineValue{text: quoteHCL(value)}}, true, keys, nil
 }

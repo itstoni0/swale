@@ -115,3 +115,25 @@ func TestClusterImportsCapacityProviders(t *testing.T) {
 		}
 	}
 }
+
+// TestECSTaskRevisionRefusesBadText checks each task definition value that does not convert.
+func TestECSTaskRevisionRefusesBadText(t *testing.T) {
+	for _, value := range []string{
+		inventory.Redacted,
+		"web",
+		"web:",
+		"web:0x1",
+		"arn:aws:ecs:us-east-1:111122223333:service/web/app",
+		"arn:aws:ecs:us-east-1:111122223333:task-definition/web",
+		"arn:aws:ecs:us-east-1:111122223333:task-definition/web:1:2",
+	} {
+		t.Run(value, func(t *testing.T) {
+			res := moduleDefaultResource(ecs.TypeService)
+			res.Attributes["task_definition"] = value
+			_, err := generate.Write(t.TempDir(), inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public())
+			if !errors.Is(err, generate.ErrConvert) {
+				t.Fatalf("err = %v, want ErrConvert", err)
+			}
+		})
+	}
+}

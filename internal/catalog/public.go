@@ -228,7 +228,10 @@ var publicMapping = Mapping{
 				// The inventory value is ENABLED or DISABLED.
 				// The module input is a bool.
 				{From: "attribute:assign_public_ip", To: "assign_public_ip", Type: TypeBool, Convert: ConvertEnabled},
-				{From: "attribute:task_definition", To: "task_definition_arn", Type: TypeString},
+				// On import, the provider stores task_definition as family:revision, because the prior value is not an ARN.
+				// The unit passes the same form, so the plan does not change task_definition.
+				// Provider file internal/service/ecs/service.go, function resourceServiceRead.
+				{From: "attribute:task_definition", To: "task_definition_arn", Type: TypeString, Convert: ConvertECSTaskRevision},
 				// The attribute cluster is the cluster name.
 				// The module input is the cluster ARN.
 				{From: "attribute:cluster", To: "cluster_arn", Type: TypeString, Convert: ConvertECSCluster},

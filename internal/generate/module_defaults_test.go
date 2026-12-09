@@ -103,6 +103,13 @@ var moduleDefaults = []moduleDefault{
 	{resourceType: ecs.TypeService, input: "create_iam_role", constant: "false"},
 	{resourceType: ecs.TypeService, input: "enable_autoscaling", constant: "false"},
 	{resourceType: ecs.TypeService, input: "create_infrastructure_iam_role", constant: "false"},
+	// On import, the provider stores task_definition as family:revision, because the prior value is not an ARN.
+	// An ARN in the unit plans an update after the import.
+	{resourceType: ecs.TypeService, attribute: "task_definition", input: "task_definition_arn", values: map[string]string{
+		"arn:aws:ecs:us-east-1:111122223333:task-definition/web-app_1:12":     `"web-app_1:12"`,
+		"arn:aws-us-gov:ecs:us-gov-west-1:111122223333:task-definition/web:3": `"web:3"`,
+		"web:3": `"web:3"`,
+	}},
 	// The provider does not read force_new_deployment.
 	// The module default true plans an update after the import.
 	{resourceType: ecs.TypeService, input: "force_new_deployment", constant: "false"},
