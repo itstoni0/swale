@@ -18,6 +18,8 @@ A generated security group unit turns off exclusive rules, so an apply does not 
 The script also creates two S3 buckets.
 One bucket has versioning with MFA delete, a public access block, and a bucket policy.
 The other bucket has none of these.
+The script also creates one VPC with no tags.
+AWS gives this VPC a default security group, a default network ACL, and a main route table.
 The script then discovers the fixtures, checks the sample repository, grades the inventory, generates units, and checks each fixture plan.
 Each plan must show only the import.
 The unit for the first bucket also imports the versioning, the public access block, and the bucket policy.

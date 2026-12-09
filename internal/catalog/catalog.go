@@ -91,6 +91,11 @@ const (
 	ConvertIndexMap     = "index_map"
 	ConvertIndexList    = "index_list"
 	ConvertLinkList     = "link_list"
+
+	// ConvertNameTagMap is string_map with one change.
+	// When the resource has no Name tag, the map sets Name to null.
+	// A module that merges { Name = var.name } into the tags then adds no Name tag.
+	ConvertNameTagMap = "name_tag_map"
 )
 
 // Mapping is one catalog.
@@ -409,7 +414,7 @@ func convertMatches(input Input) bool {
 		return typ == TypeBool && attributeFrom.MatchString(input.From)
 	case ConvertNumber:
 		return typ == TypeNumber && attributeFrom.MatchString(input.From)
-	case ConvertStringMap:
+	case ConvertStringMap, ConvertNameTagMap:
 		return typ == TypeMap && input.From == "tags"
 	case ConvertS3Versioning:
 		return typ == TypeMap && attributeFrom.MatchString(input.From)

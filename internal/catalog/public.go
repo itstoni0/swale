@@ -32,7 +32,24 @@ var publicMapping = Mapping{
 				{From: "attribute:enable_dns_support", To: "enable_dns_support", Type: TypeBool, Convert: ConvertBool},
 				{From: "attribute:instance_tenancy", To: "instance_tenancy", Type: TypeString},
 				{From: "region", To: "region", Type: TypeString},
-				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// The module merges { Name = var.name } into the VPC tags, and name defaults to "".
+				// A VPC with no Name tag then plans a new empty Name tag.
+				// name_tag_map sets Name to null in that case, and the merge removes the key.
+				// A discovered Name tag wins over var.name, so the unit keeps it.
+				// Tag v6.9.0, file main.tf, resource aws_vpc.this.
+				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertNameTagMap},
+				// The module sets the three manage_default inputs to true by default.
+				// A true value adopts the default security group, network ACL, or route table of the VPC.
+				// The module then removes their rules, routes, and tags, because the unit gives none.
+				// The constant false leaves the default resources as they are.
+				// Tag v6.9.0, file variables.tf and main.tf.
+				{To: "manage_default_security_group", Type: TypeBool, Literal: "false"},
+				{To: "manage_default_network_acl", Type: TypeBool, Literal: "false"},
+				{To: "manage_default_route_table", Type: TypeBool, Literal: "false"},
+				// The flow logs (flow_log_N_*) have no input.
+				// enable_flow_log creates a new flow log, log group, and IAM role, and it does not import an existing flow log.
+				// The module has one flow log only, and a VPC can have more than one.
+				// The report lists the flow logs as unmapped.
 			},
 		},
 		"aws_subnet": {
