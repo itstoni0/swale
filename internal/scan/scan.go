@@ -2,6 +2,7 @@
 // One scan runs each source through a read-only session.
 // One scan marks the managed status of each resource once.
 // One scan records a removal for each stored resource that discovery no longer finds.
+// A global resource, such as an IAM role, has the account scope and no Region.
 // A scan makes no AWS write call.
 package scan
 
@@ -48,6 +49,7 @@ var (
 	ErrDuplicateType  = errors.New("two sources own the same resource type")
 	ErrUnexpectedType = errors.New("source returned a resource type that it does not own")
 	ErrOutOfScope     = errors.New("source returned a resource outside the scan scope")
+	ErrGlobalNotOwned = errors.New("source marks a resource type global that it does not own")
 )
 
 // Discoverer reads resources through the read-only session.
@@ -56,10 +58,15 @@ type Discoverer func(context.Context, *awsread.Session) ([]inventory.Resource, e
 // Source is one discoverer and the resource types that it owns.
 // A scan records a removal only for a type that a source owns.
 // A scan records that removal only when the source completed without an error.
+// Global holds the owned types that have the account scope, such as an IAM role.
+// A resource of a global type has no Region.
+// The scan clears the Region of each resource of a global type.
+// A scan of each Region thus writes the same document for a global resource.
 type Source struct {
-	Name  string
-	Types []string
-	Read  Discoverer
+	Name   string
+	Types  []string
+	Global []string
+	Read   Discoverer
 }
 
 // Marker sets the managed status of each resource.
@@ -68,6 +75,7 @@ type Marker func(context.Context, inventory.Inventory) (inventory.Inventory, err
 
 // Scope is the AWS account and the Region that one scan reads.
 // A scan records a removal only for a stored resource in this scope.
+// A resource of a global type is in the scope when it is in the account.
 type Scope struct {
 	Account string
 	Region  string
@@ -124,7 +132,7 @@ func DefaultSources() []Source {
 			network.TypeInternetGateway, network.TypeNATGateway, network.TypeSecurityGroup,
 		}},
 		{Name: "s3", Read: AsDiscoverer(s3.Discover), Types: []string{s3.TypeBucket}},
-		{Name: "iam", Read: AsDiscoverer(iam.Discover), Types: []string{iam.TypeRole}},
+		{Name: "iam", Read: AsDiscoverer(iam.Discover), Types: []string{iam.TypeRole}, Global: []string{iam.TypeRole}},
 		{Name: "ecs", Read: ecs.Discover, Types: []string{ecs.TypeCluster, ecs.TypeService, ecs.TypeTaskDefinition}},
 		{Name: "alb", Read: alb.Discover, Types: []string{alb.TypeLoadBalancer, alb.TypeListener, alb.TypeTargetGroup}},
 		{Name: "rds", Read: rds.Discover, Types: []string{rds.TypeDBInstance, rds.TypeDBSubnetGroup}},
@@ -162,7 +170,8 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		summary.Source, reason = inventory.SourceStartupDiscovery, ReasonStartup
 	}
 
-	found, complete, errs := read(ctx, req, &summary)
+	global := globalTypes(req.Sources)
+	found, complete, errs := read(ctx, req, global, &summary)
 	if err := ctx.Err(); err != nil {
 		return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
 	}
@@ -209,7 +218,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		if err := ctx.Err(); err != nil {
 			return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
 		}
-		if seen[rec.ID] || !complete[rec.Resource.Type] || !inScope(rec.Resource, req.Scope) {
+		if seen[rec.ID] || !complete[rec.Resource.Type] || !inScope(rec.Resource, req.Scope, global) {
 			continue
 		}
 		_, added, err := req.Store.Remove(ctx, inventory.Removal{
@@ -229,9 +238,21 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 	return summary, errors.Join(errs...)
 }
 
+// globalTypes returns the set of global types of sources.
+func globalTypes(sources []Source) map[string]bool {
+	global := map[string]bool{}
+	for _, src := range sources {
+		for _, typ := range src.Global {
+			global[typ] = true
+		}
+	}
+	return global
+}
+
 // read runs each source.
 // read returns the resources, the types of each source that completed, and the source errors.
-func read(ctx context.Context, req Request, summary *Summary) ([]inventory.Resource, map[string]bool, []error) {
+// Each returned resource of a global type has no Region.
+func read(ctx context.Context, req Request, global map[string]bool, summary *Summary) ([]inventory.Resource, map[string]bool, []error) {
 	var found []inventory.Resource
 	var errs []error
 	complete := map[string]bool{}
@@ -241,7 +262,7 @@ func read(ctx context.Context, req Request, summary *Summary) ([]inventory.Resou
 		}
 		resources, err := src.Read(ctx, req.Session)
 		if err == nil {
-			err = owned(src, resources, req.Scope)
+			err = owned(src, resources, req.Scope, global)
 		}
 		if err != nil {
 			summary.Failed = append(summary.Failed, src.Name)
@@ -251,18 +272,23 @@ func read(ctx context.Context, req Request, summary *Summary) ([]inventory.Resou
 		for _, typ := range src.Types {
 			complete[typ] = true
 		}
-		found = append(found, resources...)
+		for _, res := range resources {
+			if global[res.Type] {
+				res.Region = ""
+			}
+			found = append(found, res)
+		}
 	}
 	return found, complete, errs
 }
 
 // owned checks that each resource has a type that src owns and is in scope.
-func owned(src Source, resources []inventory.Resource, scope Scope) error {
+func owned(src Source, resources []inventory.Resource, scope Scope, global map[string]bool) error {
 	for _, res := range resources {
 		if !slices.Contains(src.Types, res.Type) {
 			return fmt.Errorf("%w: %s", ErrUnexpectedType, res.Type)
 		}
-		if !inScope(res, scope) {
+		if !inScope(res, scope, global) {
 			return fmt.Errorf("%w: %s/%s in %s %s", ErrOutOfScope, res.Type, res.ID, res.Account, res.Region)
 		}
 	}
@@ -270,8 +296,14 @@ func owned(src Source, resources []inventory.Resource, scope Scope) error {
 }
 
 // inScope reports whether res is in the account and the Region of scope.
-func inScope(res inventory.Resource, scope Scope) bool {
-	return res.Account == scope.Account && res.Region == scope.Region
+// A resource of a global type is in scope when it is in the account.
+// The Region of a global resource is not part of the check.
+// A store from an earlier release can keep a Region on a global resource.
+func inScope(res inventory.Resource, scope Scope, global map[string]bool) bool {
+	if res.Account != scope.Account {
+		return false
+	}
+	return global[res.Type] || res.Region == scope.Region
 }
 
 // ready checks the arguments for Run.
@@ -305,6 +337,11 @@ func ready(ctx context.Context, req Request) error {
 				return fmt.Errorf("source %d %q: %w: %s", i+1, src.Name, ErrDuplicateType, typ)
 			}
 			types[typ] = true
+		}
+		for _, typ := range src.Global {
+			if !slices.Contains(src.Types, typ) {
+				return fmt.Errorf("source %d %q: %w: %s", i+1, src.Name, ErrGlobalNotOwned, typ)
+			}
 		}
 	}
 	return nil

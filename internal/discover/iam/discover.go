@@ -28,9 +28,8 @@ import (
 
 // These errors tell why Discover refused the call.
 var (
-	ErrNilSession  = errors.New("session is nil")
-	ErrNilContext  = errors.New("context is nil")
-	errEmptyRegion = errors.New("region is empty")
+	ErrNilSession = errors.New("session is nil")
+	ErrNilContext = errors.New("context is nil")
 )
 
 const (
@@ -59,7 +58,6 @@ type role struct {
 	id          string
 	arn         string
 	account     string
-	region      string
 	path        string
 	outOfScope  bool
 	trustPolicy string
@@ -84,8 +82,8 @@ type inlinePolicy struct {
 
 // Discover returns the IAM roles in the account.
 // Each role is an inventory resource.
-// Region on each role is the session Region.
-// IAM is a global service. The Region records the discovery run.
+// IAM is a global service, so a role has no Region.
+// A scan of each Region thus finds the same role document.
 // The managed status is unknown.
 func Discover(ctx context.Context, sess *awsread.Session) (inventory.Inventory, error) {
 	if err := validate(ctx, sess); err != nil {
@@ -95,7 +93,7 @@ func Discover(ctx context.Context, sess *awsread.Session) (inventory.Inventory, 
 	if err != nil {
 		return inventory.Inventory{}, fmt.Errorf("discover roles: %w", err)
 	}
-	return collect(ctx, newAPI(sess), caller.AccountID, caller.Region)
+	return collect(ctx, newAPI(sess), caller.AccountID)
 }
 
 // newAPI builds the IAM client from the read-only session.
@@ -116,18 +114,14 @@ func validate(ctx context.Context, sess *awsread.Session) error {
 	return nil
 }
 
-func collect(ctx context.Context, client api, account, region string) (inventory.Inventory, error) {
-	region = strings.TrimSpace(region)
-	if region == "" {
-		return inventory.Inventory{}, fmt.Errorf("discover roles: %w", errEmptyRegion)
-	}
+func collect(ctx context.Context, client api, account string) (inventory.Inventory, error) {
 	listed, err := listRoles(ctx, client)
 	if err != nil {
 		return inventory.Inventory{}, err
 	}
 	var found []role
 	for _, item := range listed {
-		one, err := oneRole(ctx, client, account, region, item)
+		one, err := oneRole(ctx, client, account, item)
 		if err != nil {
 			return inventory.Inventory{}, err
 		}
@@ -167,7 +161,7 @@ func listRoles(ctx context.Context, client api) ([]iamtypes.Role, error) {
 	}
 }
 
-func oneRole(ctx context.Context, client api, account, region string, item iamtypes.Role) (role, error) {
+func oneRole(ctx context.Context, client api, account string, item iamtypes.Role) (role, error) {
 	name := strings.TrimSpace(aws.ToString(item.RoleName))
 	if name == "" {
 		return role{}, errors.New("discover roles: role name is empty")
@@ -181,7 +175,6 @@ func oneRole(ctx context.Context, client api, account, region string, item iamty
 		id:      name,
 		arn:     arn,
 		account: account,
-		region:  region,
 		path:    path,
 	}
 	if serviceLinked(path) {
@@ -240,7 +233,6 @@ func (r role) asResource() inventory.Resource {
 		ID:         r.id,
 		ARN:        r.arn,
 		Account:    r.account,
-		Region:     r.region,
 		Managed:    inventory.StatusUnknown,
 		Attributes: attrs,
 	}
