@@ -569,6 +569,7 @@ func webTaskAttributes() map[string]string {
 		"container_2_readonly_root_filesystem": "true",
 		"container_3_image":                    "public.ecr.aws/docker/library/busybox:stable",
 		"container_3_name":                     "sidecar",
+		"container_3_privileged":               "false",
 		"container_count":                      "3",
 		"container_definitions":                `[{"cpu":1,"essential":true,"image":"public.ecr.aws/docker/library/nginx:stable","memory":32,"memoryReservation":8,"name":"app","portMappings":[{"containerPort":8080,"hostPort":8080},{"containerPort":80,"protocol":"tcp"}],"privileged":true,"readonlyRootFilesystem":false},{"essential":false,"name":"logger","privileged":false,"readonlyRootFilesystem":true},{"image":"public.ecr.aws/docker/library/busybox:stable","name":"sidecar"}]`,
 		"cpu":                                  "256",

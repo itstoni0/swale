@@ -105,11 +105,11 @@ Each check uses attributes that ECS discovery stores.
 - Attribute keys: container_count
 - Attribute keys: container_N_privileged
 - Pass: container_count is a decimal integer of 1 or more.
-- Pass: Each privileged value is false, or the key is absent.
+- Pass: Each privileged value is false.
 - Fail: container_count is absent or is not an integer of 1 or more.
-- Fail: A privileged value is true or any other text.
+- Fail: A privileged value is absent, true, or any other text.
 - Note: N goes from 1 to container_count.
-- Note: An absent key means that the task definition does not set the value.
+- Note: Discovery stores false when the task definition does not set the value.
 - Note: ECS does not use privileged mode when the value is not set.
 
 ## SWL-ECS-007

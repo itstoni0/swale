@@ -178,7 +178,7 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		}
 		for i := 1; i <= n; i++ {
 			if rule == "SWL-ECS-006" {
-				if v, ok := a[fmt.Sprintf("container_%d_privileged", i)]; ok && v != "false" {
+				if a[fmt.Sprintf("container_%d_privileged", i)] != "false" {
 					return true
 				}
 			} else if a[fmt.Sprintf("container_%d_readonly_root_filesystem", i)] != "true" {
