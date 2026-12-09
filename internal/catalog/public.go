@@ -178,7 +178,7 @@ var publicMapping = Mapping{
 		},
 		// aws_ecs_cluster.this uses count.
 		// The address is aws_ecs_cluster.this[0] when the module creates the cluster.
-		// Tag v7.7.0, file modules/cluster/main.tf.
+		// Tag v7.7.0, files modules/cluster/main.tf and modules/cluster/variables.tf.
 		"aws_ecs_cluster": {
 			Source:  "https://github.com/terraform-aws-modules/terraform-aws-ecs.git//modules/cluster",
 			Version: "v7.7.0",
@@ -187,6 +187,27 @@ var publicMapping = Mapping{
 				{From: "id", To: "name", Type: TypeString},
 				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
+				// The module always creates aws_ecs_cluster_capacity_providers.this[0].
+				// The unit imports it, so these inputs keep the discovered providers and strategy.
+				{From: "index:capacity_provider", To: "cluster_capacity_providers", Type: TypeList, Convert: ConvertIndexList},
+				{From: "attribute:default_capacity_provider_strategy", To: "default_capacity_provider_strategy", Type: TypeMap, Convert: ConvertECSStrategy},
+				// setting turns on Container Insights by default.
+				{From: "attribute:container_insights", To: "setting", Type: TypeList, Convert: ConvertECSInsights},
+				// configuration sets an execute command log group by default.
+				// A cluster with no configuration gets null.
+				{From: "attribute:configuration", To: "configuration", Type: TypeMap, Convert: ConvertECSConfig},
+				// Each of these inputs creates a resource that is not part of the existing cluster.
+				{To: "create_cloudwatch_log_group", Type: TypeBool, Literal: "false"},
+				{To: "create_task_exec_policy", Type: TypeBool, Literal: "false"},
+				{To: "create_infrastructure_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "create_node_iam_instance_profile", Type: TypeBool, Literal: "false"},
+				{To: "create_security_group", Type: TypeBool, Literal: "false"},
+			},
+			Children: []Child{
+				// The module always creates aws_ecs_cluster_capacity_providers.this[0] (count = var.create ? 1 : 0).
+				// A create calls PutClusterCapacityProviders and can remove the live providers and strategy.
+				// The import ID is the cluster name, the same as the cluster import ID.
+				{Address: "aws_ecs_cluster_capacity_providers.this[0]"},
 			},
 		},
 		// aws_ecs_service.this uses count.
@@ -226,6 +247,17 @@ var publicMapping = Mapping{
 				// create_security_group defaults to true.
 				// The existing security group IDs come from security_group_N.
 				{To: "create_security_group", Type: TypeBool, Literal: "false"},
+				// The module default of each of these inputs is not the AWS value.
+				{From: "attribute:enable_ecs_managed_tags", To: "enable_ecs_managed_tags", Type: TypeBool, Convert: ConvertBool},
+				{From: "attribute:deployment_minimum_healthy_percent", To: "deployment_minimum_healthy_percent", Type: TypeNumber, Convert: ConvertNumber},
+				{From: "attribute:deployment_maximum_percent", To: "deployment_maximum_percent", Type: TypeNumber, Convert: ConvertNumber},
+				// Each of these inputs creates a resource that is not part of the existing service.
+				{To: "create_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "create_infrastructure_iam_role", Type: TypeBool, Literal: "false"},
+				{To: "enable_autoscaling", Type: TypeBool, Literal: "false"},
+				// The provider does not read force_new_deployment.
+				// The module default true plans an update after the import.
+				{To: "force_new_deployment", Type: TypeBool, Literal: "false"},
 			},
 		},
 		"aws_ecs_task_definition": {

@@ -98,6 +98,14 @@ const (
 	ConvertNameTagMap = "name_tag_map"
 )
 
+// These names are the ECS cluster conversions.
+// Each one reads a JSON or text value that ECS discovery stores.
+const (
+	ConvertECSInsights = "ecs_container_insights"
+	ConvertECSConfig   = "ecs_cluster_configuration"
+	ConvertECSStrategy = "ecs_capacity_provider_strategy"
+)
+
 // Mapping is one catalog.
 // Entries is keyed by the inventory resource type.
 type Mapping struct {
@@ -436,6 +444,10 @@ func convertMatches(input Input) bool {
 		return typ == TypeList && indexFrom.MatchString(input.From)
 	case ConvertLinkList:
 		return typ == TypeList && linkFrom.MatchString(input.From)
+	case ConvertECSInsights:
+		return typ == TypeList && attributeFrom.MatchString(input.From)
+	case ConvertECSConfig, ConvertECSStrategy:
+		return typ == TypeMap && attributeFrom.MatchString(input.From)
 	default:
 		return false
 	}

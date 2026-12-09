@@ -194,7 +194,10 @@ func describeClusters(ctx context.Context, client api, arns []string) ([]ecstype
 	for _, chunk := range chunks(arns, clusterDescribeLimit) {
 		out, err := client.DescribeClusters(ctx, &awsecs.DescribeClustersInput{
 			Clusters: chunk,
-			Include:  []ecstypes.ClusterField{ecstypes.ClusterFieldTags},
+			// SETTINGS and CONFIGURATIONS are part of the same read call.
+			Include: []ecstypes.ClusterField{
+				ecstypes.ClusterFieldTags, ecstypes.ClusterFieldSettings, ecstypes.ClusterFieldConfigurations,
+			},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("discover ecs: describe clusters: %w", err)
@@ -223,8 +226,121 @@ func clusterResource(item ecstypes.Cluster, account, region string) (inventory.R
 	attrs = addCount(attrs, "running_tasks_count", item.RunningTasksCount)
 	attrs = addCount(attrs, "pending_tasks_count", item.PendingTasksCount)
 	attrs = addList(attrs, "capacity_provider", item.CapacityProviders)
+	attrs = addString(attrs, "container_insights", containerInsights(item.Settings))
+	attrs = addString(attrs, "configuration", configurationJSON(item.Configuration))
+	attrs = addString(attrs, "default_capacity_provider_strategy", strategyJSON(item.DefaultCapacityProviderStrategy))
 	res.Attributes = attrs
 	return res, true
+}
+
+// containerInsights returns the Container Insights setting value.
+// It returns an empty string when the cluster has no such setting.
+func containerInsights(settings []ecstypes.ClusterSetting) string {
+	for _, setting := range settings {
+		if setting.Name != ecstypes.ClusterSettingNameContainerInsights {
+			continue
+		}
+		if value := strings.TrimSpace(aws.ToString(setting.Value)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// ClusterConfiguration is the JSON form of the configuration attribute of a cluster.
+// The shape follows the configuration input of the ecs cluster module.
+// An empty object means that the cluster has no configuration.
+type ClusterConfiguration struct {
+	ExecuteCommand *ExecuteCommandConfiguration `json:"execute_command_configuration,omitempty"`
+	ManagedStorage *ManagedStorageConfiguration `json:"managed_storage_configuration,omitempty"`
+}
+
+// ExecuteCommandConfiguration is the execute command part of ClusterConfiguration.
+type ExecuteCommandConfiguration struct {
+	KMSKeyID         *string           `json:"kms_key_id,omitempty"`
+	LogConfiguration *LogConfiguration `json:"log_configuration,omitempty"`
+	Logging          *string           `json:"logging,omitempty"`
+}
+
+// LogConfiguration is the execute command log part of ClusterConfiguration.
+type LogConfiguration struct {
+	CloudWatchEncryptionEnabled *bool   `json:"cloud_watch_encryption_enabled,omitempty"`
+	CloudWatchLogGroupName      *string `json:"cloud_watch_log_group_name,omitempty"`
+	S3BucketEncryptionEnabled   *bool   `json:"s3_bucket_encryption_enabled,omitempty"`
+	S3BucketName                *string `json:"s3_bucket_name,omitempty"`
+	S3KeyPrefix                 *string `json:"s3_key_prefix,omitempty"`
+}
+
+// ManagedStorageConfiguration is the managed storage part of ClusterConfiguration.
+type ManagedStorageConfiguration struct {
+	FargateEphemeralStorageKMSKeyID *string `json:"fargate_ephemeral_storage_kms_key_id,omitempty"`
+	KMSKeyID                        *string `json:"kms_key_id,omitempty"`
+}
+
+// StrategyItem is one item of the default_capacity_provider_strategy attribute of a cluster.
+// The attribute is a JSON list. An empty list means that the cluster has no default strategy.
+type StrategyItem struct {
+	CapacityProvider *string `json:"capacity_provider"`
+	Weight           *int32  `json:"weight"`
+	Base             *int32  `json:"base"`
+}
+
+// configurationJSON returns the cluster configuration as JSON.
+// It returns {} when the cluster has no configuration.
+func configurationJSON(in *ecstypes.ClusterConfiguration) string {
+	var out ClusterConfiguration
+	if in != nil && in.ExecuteCommandConfiguration != nil {
+		exec := in.ExecuteCommandConfiguration
+		out.ExecuteCommand = &ExecuteCommandConfiguration{
+			KMSKeyID: optionalString(aws.ToString(exec.KmsKeyId)),
+			Logging:  optionalString(string(exec.Logging)),
+		}
+		if logs := exec.LogConfiguration; logs != nil {
+			out.ExecuteCommand.LogConfiguration = &LogConfiguration{
+				CloudWatchEncryptionEnabled: aws.Bool(logs.CloudWatchEncryptionEnabled),
+				CloudWatchLogGroupName:      optionalString(aws.ToString(logs.CloudWatchLogGroupName)),
+				S3BucketEncryptionEnabled:   aws.Bool(logs.S3EncryptionEnabled),
+				S3BucketName:                optionalString(aws.ToString(logs.S3BucketName)),
+				S3KeyPrefix:                 optionalString(aws.ToString(logs.S3KeyPrefix)),
+			}
+		}
+	}
+	if in != nil && in.ManagedStorageConfiguration != nil {
+		storage := in.ManagedStorageConfiguration
+		out.ManagedStorage = &ManagedStorageConfiguration{
+			FargateEphemeralStorageKMSKeyID: optionalString(aws.ToString(storage.FargateEphemeralStorageKmsKeyId)),
+			KMSKeyID:                        optionalString(aws.ToString(storage.KmsKeyId)),
+		}
+	}
+	// The value has only strings, bools, and pointers, so Marshal does not fail.
+	data, _ := json.Marshal(out)
+	return string(data)
+}
+
+// strategyJSON returns the default capacity provider strategy as a JSON list.
+// The list is sorted by provider name. It is [] when the cluster has no strategy.
+func strategyJSON(items []ecstypes.CapacityProviderStrategyItem) string {
+	out := []StrategyItem{}
+	for _, item := range items {
+		name := strings.TrimSpace(aws.ToString(item.CapacityProvider))
+		if name == "" {
+			continue
+		}
+		out = append(out, StrategyItem{CapacityProvider: aws.String(name), Weight: aws.Int32(item.Weight), Base: aws.Int32(item.Base)})
+	}
+	slices.SortFunc(out, func(a, b StrategyItem) int {
+		return strings.Compare(*a.CapacityProvider, *b.CapacityProvider)
+	})
+	data, _ := json.Marshal(out)
+	return string(data)
+}
+
+func optionalString(value string) *string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	return &value
 }
 
 func readServices(ctx context.Context, client api, account, region string, clusters []inventory.Resource) ([]inventory.Resource, error) {
@@ -337,6 +453,15 @@ func serviceResource(item ecstypes.Service, account, region, clusterName string)
 	attrs = addString(attrs, "task_definition", strings.TrimSpace(aws.ToString(item.TaskDefinition)))
 	attrs = addCount(attrs, "desired_count", item.DesiredCount)
 	attrs = addCount(attrs, "running_count", item.RunningCount)
+	attrs = addBool(attrs, "enable_ecs_managed_tags", aws.Bool(item.EnableECSManagedTags))
+	if deploy := item.DeploymentConfiguration; deploy != nil {
+		if deploy.MinimumHealthyPercent != nil {
+			attrs = addCount(attrs, "deployment_minimum_healthy_percent", *deploy.MinimumHealthyPercent)
+		}
+		if deploy.MaximumPercent != nil {
+			attrs = addCount(attrs, "deployment_maximum_percent", *deploy.MaximumPercent)
+		}
+	}
 	attrs = addString(attrs, "assign_public_ip", assignPublicIP(item))
 	attrs = addList(attrs, "security_group", securityGroups(item))
 	attrs = addList(attrs, "target_group", targetGroups(item))

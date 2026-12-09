@@ -122,6 +122,8 @@ func convertInput(res inventory.Resource, input catalog.Input) (attrValue, bool,
 		return convertECSName(res, input)
 	case catalog.ConvertECSCluster:
 		return convertClusterARN(res, input)
+	case catalog.ConvertECSInsights, catalog.ConvertECSConfig, catalog.ConvertECSStrategy:
+		return convertECSCluster(res, input)
 	default:
 		return convertScalar(res, input)
 	}

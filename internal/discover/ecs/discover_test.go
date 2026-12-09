@@ -57,6 +57,13 @@ const (
 	execRoleARN    = "arn:aws:iam::111122223333:role/web-exec"
 )
 
+// webClusterConfiguration is the configuration JSON of the web cluster.
+// A blank bucket name is left out.
+const webClusterConfiguration = `{"execute_command_configuration":{"kms_key_id":"key-1",` +
+	`"log_configuration":{"cloud_watch_encryption_enabled":true,"cloud_watch_log_group_name":"exec",` +
+	`"s3_bucket_encryption_enabled":false,"s3_key_prefix":"exec/"},"logging":"OVERRIDE"},` +
+	`"managed_storage_configuration":{"kms_key_id":"key-2"}}`
+
 var (
 	errAPI = errors.New("api failed")
 	errNil = errors.New("nil output")
@@ -70,9 +77,11 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 	}
 	want := []inventory.Resource{
 		resource(TypeCluster, "api", arnAPICluster, nil, map[string]string{
-			"active_services_count": "0",
-			"pending_tasks_count":   "0",
-			"running_tasks_count":   "0",
+			"active_services_count":              "0",
+			"configuration":                      "{}",
+			"default_capacity_provider_strategy": "[]",
+			"pending_tasks_count":                "0",
+			"running_tasks_count":                "0",
 		}, nil),
 		resource(TypeCluster, "web", arnWebCluster, map[string]string{
 			"Empty": "",
@@ -82,39 +91,49 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"capacity_provider_1":     "FARGATE",
 			"capacity_provider_2":     "FARGATE_SPOT",
 			"capacity_provider_count": "2",
+			"configuration":           webClusterConfiguration,
+			"container_insights":      "enhanced",
 			"pending_tasks_count":     "1",
 			"running_tasks_count":     "3",
 			"status":                  "ACTIVE",
+			"default_capacity_provider_strategy": `[{"capacity_provider":"FARGATE","weight":1,"base":2},` +
+				`{"capacity_provider":"FARGATE_SPOT","weight":4,"base":0}]`,
 		}, nil),
 		resource(TypeService, "web/api", arnServiceAPI, map[string]string{"Name": "api"}, map[string]string{
-			"assign_public_ip":       "ENABLED",
-			"cluster":                "web",
-			"desired_count":          "2",
-			"launch_type":            "FARGATE",
-			"running_count":          "1",
-			"security_group_1":       "sg-1",
-			"security_group_2":       "sg-2",
-			"security_group_count":   "2",
-			"status":                 "ACTIVE",
-			"load_balancer_bindings": fmt.Sprintf(`{"%s":{"container_name":"web","container_port":80,"target_group_arn":"%s"}}`, targetGroupARN, targetGroupARN),
-			"target_group_1":         targetGroupARN,
-			"target_group_count":     "1",
-			"task_definition":        arnTaskWeb,
+			"assign_public_ip":                   "ENABLED",
+			"cluster":                            "web",
+			"desired_count":                      "2",
+			"enable_ecs_managed_tags":            "true",
+			"deployment_minimum_healthy_percent": "50",
+			"deployment_maximum_percent":         "150",
+			"launch_type":                        "FARGATE",
+			"running_count":                      "1",
+			"security_group_1":                   "sg-1",
+			"security_group_2":                   "sg-2",
+			"security_group_count":               "2",
+			"status":                             "ACTIVE",
+			"load_balancer_bindings":             fmt.Sprintf(`{"%s":{"container_name":"web","container_port":80,"target_group_arn":"%s"}}`, targetGroupARN, targetGroupARN),
+			"target_group_1":                     targetGroupARN,
+			"target_group_count":                 "1",
+			"task_definition":                    arnTaskWeb,
 		}, []inventory.Link{
 			{Relation: network.RelationUses, TargetType: network.TypeSubnet, TargetID: "subnet-a"},
 			{Relation: network.RelationUses, TargetType: network.TypeSubnet, TargetID: "subnet-b"},
 		}),
 		resource(TypeService, "web/blank", arnServiceBlank, nil, map[string]string{
-			"cluster":       "web",
-			"desired_count": "1",
-			"running_count": "0",
-			"status":        "ACTIVE",
+			"cluster":                            "web",
+			"desired_count":                      "1",
+			"enable_ecs_managed_tags":            "false",
+			"running_count":                      "0",
+			"status":                             "ACTIVE",
+			"deployment_minimum_healthy_percent": "0",
 		}, nil),
 		resource(TypeService, "web/worker", "arn:aws:ecs:us-east-1:111122223333:service/web/worker", nil, map[string]string{
-			"cluster":       "web",
-			"desired_count": "0",
-			"running_count": "0",
-			"status":        "ACTIVE",
+			"cluster":                 "web",
+			"desired_count":           "0",
+			"enable_ecs_managed_tags": "false",
+			"running_count":           "0",
+			"status":                  "ACTIVE",
 		}, nil),
 		resource(TypeTaskDefinition, "job:1", "arn:aws:ecs:us-east-1:111122223333:task-definition/job:1", nil, map[string]string{
 			"family":   "job",
@@ -147,6 +166,53 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 	}
 	if strings.Join(client.calls, ",") != strings.Join(wantCalls, ",") {
 		t.Fatalf("calls %v, want %v", client.calls, wantCalls)
+	}
+	wantInclude := fmt.Sprint([][]ecstypes.ClusterField{{
+		ecstypes.ClusterFieldTags, ecstypes.ClusterFieldSettings, ecstypes.ClusterFieldConfigurations,
+	}})
+	if fmt.Sprint(client.include) != wantInclude {
+		t.Fatalf("describe clusters include %v, want %v", client.include, wantInclude)
+	}
+}
+
+// TestClusterConfigurationJSON checks the configuration shapes that the happy client does not cover.
+func TestClusterConfigurationJSON(t *testing.T) {
+	tests := []struct {
+		name string
+		in   *ecstypes.ClusterConfiguration
+		want string
+	}{
+		{name: "nil", want: "{}"},
+		{name: "empty", in: &ecstypes.ClusterConfiguration{}, want: "{}"},
+		{
+			name: "execute command with no log configuration",
+			in: &ecstypes.ClusterConfiguration{ExecuteCommandConfiguration: &ecstypes.ExecuteCommandConfiguration{
+				Logging: ecstypes.ExecuteCommandLoggingDefault,
+			}},
+			want: `{"execute_command_configuration":{"logging":"DEFAULT"}}`,
+		},
+		{
+			name: "fargate storage key",
+			in: &ecstypes.ClusterConfiguration{ManagedStorageConfiguration: &ecstypes.ManagedStorageConfiguration{
+				FargateEphemeralStorageKmsKeyId: aws.String("key-3"),
+			}},
+			want: `{"managed_storage_configuration":{"fargate_ephemeral_storage_kms_key_id":"key-3"}}`,
+		},
+		{
+			name: "bucket encryption",
+			in: &ecstypes.ClusterConfiguration{ExecuteCommandConfiguration: &ecstypes.ExecuteCommandConfiguration{
+				LogConfiguration: &ecstypes.ExecuteCommandLogConfiguration{S3EncryptionEnabled: true, S3BucketName: aws.String("logs")},
+			}},
+			want: `{"execute_command_configuration":{"log_configuration":{"cloud_watch_encryption_enabled":false,` +
+				`"s3_bucket_encryption_enabled":true,"s3_bucket_name":"logs"}}}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := configurationJSON(test.in); got != test.want {
+				t.Fatalf("configuration JSON = %s, want %s", got, test.want)
+			}
+		})
 	}
 }
 
@@ -360,6 +426,31 @@ func happyClient() *fakeECS {
 				RunningTasksCount:   3,
 				PendingTasksCount:   1,
 				CapacityProviders:   []string{"FARGATE_SPOT", "", "FARGATE", "FARGATE"},
+				DefaultCapacityProviderStrategy: []ecstypes.CapacityProviderStrategyItem{
+					{CapacityProvider: aws.String("FARGATE_SPOT"), Weight: 4},
+					{CapacityProvider: aws.String(" ")},
+					{CapacityProvider: aws.String("FARGATE"), Weight: 1, Base: 2},
+				},
+				Settings: []ecstypes.ClusterSetting{
+					{Name: "other", Value: aws.String("on")},
+					{Name: ecstypes.ClusterSettingNameContainerInsights, Value: aws.String(" ")},
+					{Name: ecstypes.ClusterSettingNameContainerInsights, Value: aws.String("enhanced")},
+				},
+				Configuration: &ecstypes.ClusterConfiguration{
+					ExecuteCommandConfiguration: &ecstypes.ExecuteCommandConfiguration{
+						KmsKeyId: aws.String("key-1"),
+						Logging:  ecstypes.ExecuteCommandLoggingOverride,
+						LogConfiguration: &ecstypes.ExecuteCommandLogConfiguration{
+							CloudWatchEncryptionEnabled: true,
+							CloudWatchLogGroupName:      aws.String("exec"),
+							S3BucketName:                aws.String(" "),
+							S3KeyPrefix:                 aws.String("exec/"),
+						},
+					},
+					ManagedStorageConfiguration: &ecstypes.ManagedStorageConfiguration{
+						KmsKeyId: aws.String("key-2"),
+					},
+				},
 				Tags: []ecstypes.Tag{
 					{Key: aws.String(""), Value: aws.String("skip")},
 					{Key: nil, Value: aws.String("skip")},
@@ -388,13 +479,18 @@ func happyClient() *fakeECS {
 		},
 		services: map[string]ecstypes.Service{
 			arnServiceAPI: {
-				ServiceArn:     aws.String(arnServiceAPI),
-				ServiceName:    aws.String("api"),
-				Status:         aws.String("ACTIVE"),
-				LaunchType:     ecstypes.LaunchTypeFargate,
-				DesiredCount:   2,
-				RunningCount:   1,
-				TaskDefinition: aws.String(arnTaskWeb),
+				ServiceArn:           aws.String(arnServiceAPI),
+				ServiceName:          aws.String("api"),
+				Status:               aws.String("ACTIVE"),
+				LaunchType:           ecstypes.LaunchTypeFargate,
+				DesiredCount:         2,
+				RunningCount:         1,
+				TaskDefinition:       aws.String(arnTaskWeb),
+				EnableECSManagedTags: true,
+				DeploymentConfiguration: &ecstypes.DeploymentConfiguration{
+					MinimumHealthyPercent: aws.Int32(50),
+					MaximumPercent:        aws.Int32(150),
+				},
 				NetworkConfiguration: &ecstypes.NetworkConfiguration{
 					AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{
 						Subnets:        []string{"subnet-b", "", "subnet-a", " subnet-a "},
@@ -419,6 +515,9 @@ func happyClient() *fakeECS {
 				ServiceName:  aws.String("blank"),
 				Status:       aws.String("ACTIVE"),
 				DesiredCount: 1,
+				DeploymentConfiguration: &ecstypes.DeploymentConfiguration{
+					MinimumHealthyPercent: aws.Int32(0),
+				},
 				NetworkConfiguration: &ecstypes.NetworkConfiguration{
 					AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{
 						Subnets:        []string{"", " "},
@@ -665,6 +764,7 @@ type taskResult struct {
 
 type fakeECS struct {
 	calls     []string
+	include   [][]ecstypes.ClusterField
 	errOp     string
 	nilOp     string
 	repeatOp  string
@@ -733,6 +833,9 @@ func (f *fakeECS) ListClusters(_ context.Context, _ *awsecs.ListClustersInput, _
 }
 
 func (f *fakeECS) DescribeClusters(_ context.Context, in *awsecs.DescribeClustersInput, _ ...func(*awsecs.Options)) (*awsecs.DescribeClustersOutput, error) {
+	if in != nil {
+		f.include = append(f.include, in.Include)
+	}
 	if err := f.gate("DescribeClusters"); err != nil {
 		if errors.Is(err, errNil) {
 			return nil, nil

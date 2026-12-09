@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Create unmanaged fixtures in the emulator default VPC.
-# The fixtures are two subnets, one application load balancer, one DB instance, and one security group.
-# The load balancer, the DB instance, and the security group use values that differ from the module defaults.
+# The fixtures are two subnets, one application load balancer, one DB instance, one security group, one ECS cluster, and one ECS service.
+# The load balancer, the DB instance, the security group, the cluster, and the service use values that differ from the module defaults.
 # Two S3 buckets are also fixtures.
 # One bucket has versioning, MFA delete, a public access block, and a policy.
 # The other bucket has none of these.
@@ -125,6 +125,26 @@ expect_one "default network ACL" ec2 describe-network-acls \
 expect_one "main route table" ec2 describe-route-tables \
   --filters "Name=vpc-id,Values=$vpc_new" Name=association.main,Values=true --query 'length(RouteTables)'
 
+# The ecs cluster module turns on Container Insights and sets an execute command configuration by default.
+# The cluster turns off Container Insights and has no configuration.
+# The cluster has one capacity provider and a default strategy.
+ecs_name=swale-roundtrip
+aws --endpoint-url "$endpoint" ecs create-cluster --cluster-name "$ecs_name" \
+  --settings name=containerInsights,value=disabled --capacity-providers FARGATE \
+  --default-capacity-provider-strategy capacityProvider=FARGATE,weight=1,base=0 >/dev/null
+
+# The ecs service module uses 66 for the minimum healthy percent and turns on ECS managed tags by default.
+# AWS uses 100 and turns off ECS managed tags.
+# The service uses 50, 150 for the maximum percent, and no ECS managed tags.
+task_arn="$(aws --endpoint-url "$endpoint" ecs register-task-definition --family "$ecs_name" \
+  --network-mode awsvpc --requires-compatibilities FARGATE --cpu 256 --memory 512 \
+  --container-definitions '[{"name":"app","image":"public.ecr.aws/docker/library/nginx:stable","essential":true}]' \
+  --query taskDefinition.taskDefinitionArn --output text)"
+aws --endpoint-url "$endpoint" ecs create-service --cluster "$ecs_name" --service-name "$ecs_name" \
+  --task-definition "$task_arn" --desired-count 1 --launch-type FARGATE --no-enable-ecs-managed-tags \
+  --deployment-configuration minimumHealthyPercent=50,maximumPercent=150 \
+  --network-configuration "awsvpcConfiguration={subnets=[${zoned[0]}],assignPublicIp=DISABLED}" >/dev/null
+
 "$out/swale" discover -repo "$out/repo/live" -dir "$out"
 "$out/swale" report -dir "$out" >/dev/null
 "$out/swale" generate -dir "$out"
@@ -132,8 +152,10 @@ expect_one "main route table" ec2 describe-route-tables \
 # check_unit plans one generated unit.
 # The plan must import only the given ID and must change nothing.
 # The optional fourth argument is the number of import blocks with that ID. The default is 1.
+# The optional fifth argument is the address of one local resource that the plan can create.
+# A local resource, for example time_sleep, makes no AWS call.
 check_unit() {
-  local name="$1" id="$2" label="$3" imports="${4:-1}" unit
+  local name="$1" id="$2" label="$3" imports="${4:-1}" local_create="${5:-}" unit
   unit="$(find "$out/units" -type d -name "$name")"
   (
     cd "${unit:?missing generated unit $name}"
@@ -141,9 +163,10 @@ check_unit() {
     terragrunt validate
     terragrunt plan -input=false -out="$out/$label.tfplan"
     terragrunt show -json "$out/$label.tfplan" >"$out/$label.plan.json"
-    if ! jq -e --arg id "$id" --argjson n "$imports" '
+    if ! jq -e --arg id "$id" --argjson n "$imports" --arg local "$local_create" '
       ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [range($n) | $id])
-      and all(.resource_changes[]; .change.actions == ["no-op"])
+      and all(.resource_changes[]; .change.actions == ["no-op"]
+        or ($local != "" and .address == $local and .change.actions == ["create"]))
     ' "$out/$label.plan.json"; then
       # Show each change and the names of the attributes that change.
       # The output does not show attribute values.
@@ -188,3 +211,8 @@ check_unit "s3_bucket-$s3_versioned" "$s3_versioned" "s3_bucket-$s3_versioned" 4
 # The plain bucket unit imports only the bucket and creates no public access block.
 check_unit "s3_bucket-$s3_plain" "$s3_plain" "s3_bucket-$s3_plain"
 check_unit "vpc-$vpc_new" "$vpc_new" "vpc-$vpc_new"
+# The ecs cluster module always creates aws_ecs_cluster_capacity_providers and time_sleep.
+# The unit imports the capacity providers with the cluster name.
+# time_sleep is a local resource with no import.
+check_unit "ecs_cluster-$ecs_name" "$ecs_name" "ecs_cluster-$ecs_name" 2 "time_sleep.this[0]"
+check_unit "ecs_service-$ecs_name-$ecs_name" "$ecs_name/$ecs_name" "ecs_service-$ecs_name"
