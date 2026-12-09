@@ -30,6 +30,16 @@ func shellQuote(t *testing.T, path string) string {
 	return "'" + path + "'"
 }
 
+// resolvePath returns path with all symbolic links resolved.
+func resolvePath(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("resolve path %q: %v", path, err)
+	}
+	return resolved
+}
+
 func installPair(t *testing.T, body string) (bin, work, sentinel string) {
 	t.Helper()
 	bin = t.TempDir()
@@ -186,8 +196,12 @@ func TestExecRunnerHidesAWSCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(pwd)) != work {
-		t.Fatalf("working directory = %q, want %s", strings.TrimSpace(string(pwd)), work)
+	// On macOS, /var is a symbolic link to /private/var.
+	// The child reports the physical path, so compare resolved paths.
+	gotDir := resolvePath(t, strings.TrimSpace(string(pwd)))
+	wantDir := resolvePath(t, work)
+	if gotDir != wantDir {
+		t.Fatalf("working directory = %q, want %q", gotDir, wantDir)
 	}
 	data, err := os.ReadFile(envFile)
 	if err != nil {
