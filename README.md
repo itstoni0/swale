@@ -39,6 +39,46 @@ The command prints a JSON summary of the resources that were added, changed, and
 For an MCP client, set the command to `swale` and the arguments to
 `mcp -repo /path/to/terragrunt/repo -dir /path/to/private/output`.
 The stdio server exposes the same discover, report, and generate operations.
+It also exposes the `ledger_append`, `ledger_verify`, and `ledger_export` tools.
 
 Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
 The generated unit sources and the materialized stack have separate paths.
+
+## Record changes in the ledger
+
+The change ledger is the audit evidence for each infrastructure change.
+Swale keeps the ledger in the `ledger` directory of the output directory.
+Swale never runs `apply`.
+A person or a pipeline gives the apply result, and Swale records it.
+
+```sh
+swale ledger append -dir "$work" -plan plan.json -request request.json
+swale ledger verify -dir "$work"
+swale ledger export -dir "$work" -id chg-1 -out /path/to/empty/directory
+```
+
+The plan file is Terraform plan JSON from `terraform show -json`.
+Swale redacts each secret value in the plan before it stores the record.
+The request file is JSON with these fields:
+
+```json
+{
+  "id": "chg-1",
+  "request": {"ticket_id": "CHG-1", "reason": "add a private subnet"},
+  "requester": "ada",
+  "approver": "ben",
+  "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+  "policy": [{"rule_id": "NET-1", "result": "pass", "reason": "the subnet is private"}],
+  "ci_run": {"id": "run-1", "url": "https://ci.example/run-1"},
+  "apply": {"status": "succeeded", "detail": "the pipeline applied the plan"},
+  "state": [{"resource_id": "aws_subnet/subnet-0a1b2c3d", "version": 2}]
+}
+```
+
+An unknown field in the request file is an error.
+The ledger records the time of the append.
+`swale ledger verify` checks the hash chain.
+When a record is broken, the command names the first broken record and exits with an error.
+Both `append` and `verify` report a record whose requester and approver are the same person.
+They do not reject that record.
+`swale ledger export` writes one evidence bundle into an empty directory.

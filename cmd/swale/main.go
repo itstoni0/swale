@@ -111,13 +111,17 @@ func (w workspace) server() *mcp.Server {
 			return nil, result, err
 		})
 	}
+	w.addLedgerTools(server)
 	return server
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|mcp} [-dir output] [-repo repository]")
+		return errors.New("usage: swale {discover|report|generate|ledger|mcp} [-dir output] [-repo repository]")
 	}
 	op := args[0]
+	if op == "ledger" {
+		return runLedger(ctx, args[1:], out)
+	}
 	switch op {
 	case "discover", "report", "generate", "mcp":
 	default:
