@@ -172,6 +172,7 @@ func instanceResource(item rdstypes.DBInstance, account, region string) (invento
 	attrs = addString(attrs, "master_username", strings.TrimSpace(aws.ToString(item.MasterUsername)))
 	attrs = addString(attrs, "master_user_secret_status", masterSecretStatus(item.MasterUserSecret))
 	attrs = addString(attrs, "read_replica_source", strings.TrimSpace(aws.ToString(item.ReadReplicaSourceDBInstanceIdentifier)))
+	attrs = addString(attrs, "read_replica_source_cluster", strings.TrimSpace(aws.ToString(item.ReadReplicaSourceDBClusterIdentifier)))
 	attrs = addString(attrs, "availability_zone", strings.TrimSpace(aws.ToString(item.AvailabilityZone)))
 	attrs = addString(attrs, "kms_key_id", strings.TrimSpace(aws.ToString(item.KmsKeyId)))
 	attrs = addEndpoint(attrs, item.Endpoint)

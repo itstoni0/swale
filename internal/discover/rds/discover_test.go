@@ -60,6 +60,7 @@ func TestDiscoverReadsEveryPage(t *testing.T) {
 			"master_username":                     "app",
 			"publicly_accessible":                 "true",
 			"read_replica_source":                 "primary",
+			"read_replica_source_cluster":         "aurora-primary",
 			"security_group_1":                    "sg-1",
 			"security_group_2":                    "sg-2",
 			"security_group_count":                "2",
@@ -299,6 +300,7 @@ func apiInstance() rdstypes.DBInstance {
 		AutoMinorVersionUpgrade:               aws.Bool(false),
 		IAMDatabaseAuthenticationEnabled:      aws.Bool(true),
 		ReadReplicaSourceDBInstanceIdentifier: aws.String(" primary "),
+		ReadReplicaSourceDBClusterIdentifier:  aws.String(" aurora-primary "),
 		KmsKeyId:                              aws.String(storageKMS),
 		Endpoint: &rdstypes.Endpoint{
 			Address: aws.String("api.example.local"),

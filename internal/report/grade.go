@@ -282,7 +282,7 @@ func fails(rule string, r inventory.Resource, all []inventory.Resource) bool {
 		}
 		return a["iam_database_authentication_enabled"] != "true"
 	case "SWL-RDS-008":
-		return r.Type == "aws_db_instance" && !strings.HasPrefix(a["engine"], "aurora") && a["read_replica_source"] == "" && !slices.Contains([]string{"active", "creating", "rotating"}, a["master_user_secret_status"])
+		return r.Type == "aws_db_instance" && !strings.HasPrefix(a["engine"], "aurora") && a["read_replica_source"] == "" && a["read_replica_source_cluster"] == "" && !slices.Contains([]string{"active", "creating", "rotating"}, a["master_user_secret_status"])
 	}
 	return false
 }
