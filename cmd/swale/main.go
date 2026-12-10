@@ -24,7 +24,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-type workspace struct{ dir, repo string }
+// workspace is the output directory, the Terragrunt repository, and the state profile of one command.
+// stateProfile is the AWS profile that reads remote state. It is empty when the user gives no -state-profile.
+type workspace struct{ dir, repo, stateProfile string }
 
 // storeDir is the inventory store directory under the output directory.
 const storeDir = "inventory"
@@ -86,12 +88,22 @@ func (w workspace) scan(ctx context.Context, path string, when time.Time) (scan.
 		Session: session,
 		Store:   store,
 		Sources: sources(),
-		Mark: func(ctx context.Context, inv inventory.Inventory) (inventory.Inventory, error) {
-			return managed.Mark(ctx, managed.ExecRunner{}, w.repo, inv)
-		},
-		Scope: scan.Scope{Account: caller.AccountID, Region: caller.Region},
-		Time:  when,
+		Mark:    w.mark,
+		Scope:   scan.Scope{Account: caller.AccountID, Region: caller.Region},
+		Time:    when,
 	})
+}
+
+// mark sets the managed status of each resource from the state of the units in the repository.
+// Only the state-read commands get the state profile.
+// When a unit state could not be read and the user gave no state profile, the error tells that Swale did not read remote state.
+func (w workspace) mark(ctx context.Context, inv inventory.Inventory) (inventory.Inventory, error) {
+	marked, err := managed.Mark(ctx, managed.ExecRunner{StateProfile: w.stateProfile}, w.repo, inv)
+	var unread *managed.UnreadError
+	if w.stateProfile == "" && errors.As(err, &unread) {
+		err = fmt.Errorf("%w; remote state was not read: no -state-profile was given, so Swale gave Terragrunt no AWS credentials", err)
+	}
+	return marked, err
 }
 
 // current reads the present resources from the store at path.
@@ -126,7 +138,7 @@ func (w workspace) server() *mcp.Server {
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|ledger|mcp} [-dir output] [-repo repository] [-interval duration] [-refresh duration]")
+		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|ledger|mcp} [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
 	}
 	op := args[0]
 	if op == "ledger" {
@@ -145,6 +157,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&w.dir, "dir", report.DefaultDir, "local inventory and output directory")
 	if op == "discover" || op == "watch" || op == "mcp" {
 		fs.StringVar(&w.repo, "repo", ".", "Terragrunt repository")
+		fs.StringVar(&w.stateProfile, "state-profile", "", "AWS `profile` that reads remote Terraform state; only the state-read commands show -json and state pull get it")
 	}
 	interval := intervalFlag(fs, op)
 	if err := fs.Parse(args[1:]); err != nil {
@@ -152,6 +165,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if fs.NArg() != 0 {
 		return errors.New("unexpected positional argument")
+	}
+	if err := managed.CheckProfile(w.stateProfile); err != nil {
+		return err
 	}
 	switch op {
 	case "watch":

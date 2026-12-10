@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/itstoni0/swale/internal/awsread"
 	"github.com/itstoni0/swale/internal/inventory"
+	"github.com/itstoni0/swale/internal/managed"
 	"github.com/itstoni0/swale/internal/scan"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -261,5 +263,106 @@ func TestDiscovery(t *testing.T) {
 	}
 	if inv, err := current(ctx, filepath.Join(dir, storeDir)); err != nil || len(inv.Resources) != 1 {
 		t.Fatalf("a failed source removed resources: %v, %v", inv, err)
+	}
+}
+
+// stateTerragrunt puts a terragrunt script on PATH that finds one unit.
+// The script reads the unit state only when it gets the state-reader profile.
+func stateTerragrunt(t *testing.T, repo string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(repo, "remote"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+case "$1" in
+find) echo '[{"type":"unit","path":"remote"}]' ;;
+show)
+  if [ "${AWS_PROFILE-}" = state-reader ]; then
+    echo '{"values":{"root_module":{"resources":[{"mode":"managed","values":{"id":"subnet-1"}}]}}}'
+  else
+    echo 'No valid credential sources found' >&2
+    exit 1
+  fi ;;
+*) exit 9 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(repo, "terragrunt"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", repo+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestStateProfile(t *testing.T) {
+	ctx := t.Context()
+	repo, dir := t.TempDir(), t.TempDir()
+	origSources, origCaller := sources, callerOf
+	defer func() { sources, callerOf = origSources, origCaller }()
+	offlineAWS(t)
+	t.Setenv("AWS_REGION", "us-east-1")
+	callerOf = func(context.Context, *awsread.Session) (awsread.Caller, error) {
+		return awsread.Caller{AccountID: "000000000000", Region: "us-east-1"}, nil
+	}
+	sources = subnets("subnet-1", "subnet-2")
+	stateTerragrunt(t, repo)
+	store := filepath.Join(dir, storeDir)
+
+	// Without a state profile, the scan names the unit, tells that remote state was not read, and writes nothing.
+	err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo}, io.Discard)
+	var unread *managed.UnreadError
+	if !errors.As(err, &unread) || !reflect.DeepEqual(unread.Units, []string{"remote"}) {
+		t.Fatalf("discover without a state profile = %v", err)
+	}
+	for _, want := range []string{"state could not be read for 1 unit: remote", "remote state was not read", "no -state-profile was given"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %q", err, want)
+		}
+	}
+	if inv, err := current(ctx, store); err != nil || len(inv.Resources) != 0 {
+		t.Fatalf("an unread state wrote %v, %v", inv, err)
+	}
+
+	// A wrong state profile fails with no hint about a missing flag.
+	err = run(ctx, []string{"discover", "-dir", dir, "-repo", repo, "-state-profile", "other"}, io.Discard)
+	if !errors.As(err, &unread) || strings.Contains(err.Error(), "no -state-profile was given") {
+		t.Fatalf("discover with a wrong state profile = %v", err)
+	}
+
+	// The state profile reaches the state read.
+	if err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo, "-state-profile", "state-reader"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	inv, err := current(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := map[string]inventory.ManagedStatus{}
+	for _, res := range inv.Resources {
+		status[res.ID] = res.Managed
+	}
+	if want := map[string]inventory.ManagedStatus{"subnet-1": inventory.StatusManaged, "subnet-2": inventory.StatusUnmanaged}; !reflect.DeepEqual(status, want) {
+		t.Fatalf("status = %v, want %v", status, want)
+	}
+}
+
+func TestStateProfileFlag(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	for _, op := range []string{"discover", "watch", "mcp"} {
+		err := run(ctx, []string{op, "-dir", dir, "-state-profile", "two words"}, io.Discard)
+		if !errors.Is(err, managed.ErrInvalidProfile) {
+			t.Fatalf("%s with an invalid state profile = %v", op, err)
+		}
+	}
+	// watch and mcp accept the flag and then check their own flags.
+	if err := run(ctx, []string{"watch", "-dir", dir, "-state-profile", "state-reader"}, io.Discard); err == nil || !strings.Contains(err.Error(), "-interval") {
+		t.Fatalf("watch with a state profile = %v", err)
+	}
+	if err := run(ctx, []string{"mcp", "-dir", dir, "-state-profile", "state-reader", "-refresh", "-1s"}, io.Discard); err == nil || !strings.Contains(err.Error(), "-refresh") {
+		t.Fatalf("mcp with a state profile = %v", err)
+	}
+	for _, op := range []string{"report", "generate"} {
+		if err := run(ctx, []string{op, "-dir", dir, "-state-profile", "state-reader"}, io.Discard); err == nil || !strings.Contains(err.Error(), "state-profile") {
+			t.Fatalf("%s accepted -state-profile: %v", op, err)
+		}
 	}
 }

@@ -724,3 +724,63 @@ func TestStandardLibraryOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreadErrorNamesEachUnit(t *testing.T) {
+	root := t.TempDir()
+	findJSON := `[{"type":"unit","path":"live/b"},{"type":"unit","path":"live/good"},{"type":"unit","path":"live/a"},{"type":"unit","path":"."}]`
+	showJSON := `{"values":{"root_module":{"resources":[]}}}`
+	bErr, aErr, rootErr := errors.New("no credentials b"), errors.New("no credentials a"), errors.New("no credentials root")
+	fake := &fakeRunner{
+		out: map[string][]byte{
+			commandKey(root, "terragrunt", "find", "--json"):                               []byte(findJSON),
+			commandKey(filepath.Join(root, "live", "good"), "terragrunt", "show", "-json"): []byte(showJSON),
+		},
+		errs: map[string]error{
+			commandKey(filepath.Join(root, "live", "b"), "terragrunt", "show", "-json"): bErr,
+			commandKey(filepath.Join(root, "live", "a"), "terragrunt", "show", "-json"): aErr,
+			commandKey(root, "terragrunt", "show", "-json"):                             rootErr,
+		},
+	}
+	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{})
+	var unread *managed.UnreadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("error %v is not an UnreadError", err)
+	}
+	if want := []string{".", "live/a", "live/b"}; !reflect.DeepEqual(unread.Units, want) {
+		t.Fatalf("units = %q, want %q", unread.Units, want)
+	}
+	for _, want := range []error{managed.ErrStateUnread, bErr, aErr, rootErr} {
+		if !errors.Is(err, want) {
+			t.Fatalf("error %v does not wrap %v", err, want)
+		}
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, "mark resources: state could not be read for 3 units: ., live/a, live/b: ") {
+		t.Fatalf("error = %q", msg)
+	}
+	if strings.Contains(msg, "live/good") {
+		t.Fatalf("error %q names a unit that Mark read", msg)
+	}
+}
+
+func TestUnreadErrorOneUnit(t *testing.T) {
+	err := &managed.UnreadError{Units: []string{"live/vpc"}, Err: errors.New("denied")}
+	if got, want := err.Error(), "state could not be read for 1 unit: live/vpc: denied"; got != want {
+		t.Fatalf("error = %q, want %q", got, want)
+	}
+}
+
+func TestFindFailureIsNotUnreadError(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeRunner{errs: map[string]error{
+		commandKey(root, "terragrunt", "find", "--json"): errors.New("find failed"),
+	}}
+	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{})
+	if !errors.Is(err, managed.ErrStateUnread) {
+		t.Fatalf("error %v, want %v", err, managed.ErrStateUnread)
+	}
+	var unread *managed.UnreadError
+	if errors.As(err, &unread) {
+		t.Fatalf("find failure is an UnreadError: %v", err)
+	}
+}
