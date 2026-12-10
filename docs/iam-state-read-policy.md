@@ -66,9 +66,35 @@ The scan thus also runs the automatic `terraform init`, as in a new clone.
 After the scan, the job compares the state objects, the lock table items, and the bucket list with the values before the scan.
 They must not change, and no `.tflock` object can exist.
 
-The automatic `terraform init` writes local files in the unit directory.
-These are `.terragrunt-cache` and `.terraform.lock.hcl`.
-They are not state.
+## The repository stays unchanged
+
+The automatic `terraform init` writes local files.
+Terragrunt writes a `.terragrunt-cache` directory into the unit directory.
+After the init, Terragrunt 1.2.4 also copies the `.terraform.lock.hcl` file back into the unit directory.
+Only the `copy_terraform_lock_file` attribute in the unit configuration stops that copy.
+No flag or environment variable stops it.
+
+Thus Swale runs the commands in a private copy of the repository.
+Swale copies the git working tree that holds the `-repo` path, so that a unit can include a file above that path.
+When no directory at or above the `-repo` path holds a `.git` entry, Swale copies only the `-repo` path.
+The copy does not hold `.git`, `.terragrunt-cache`, or `.terraform` directories.
+The copy has an empty git repository at the top, so that `get_repo_root()` finds the top of the copy.
+Swale makes the copy in the directory that `TMPDIR` names, and only the user can read it.
+The units of one scan share a provider plugin cache in the same temporary directory.
+Swale removes the copy and the plugin cache after the scan, also when the scan fails.
+
+The automatic `init` thus writes into the copy.
+The repository files, its lock files, and its `git status` do not change.
+
+Swale reads local state from the copy.
+Keep local state at a path in the repository, not in `.terragrunt-cache`.
+Terragrunt can remove `.terragrunt-cache` at any time, and Swale does not copy it.
+When a unit has its local state only in `.terragrunt-cache`, the scan fails and names the unit.
+
+The `roundtrip` CI job makes the sample repository a git repository.
+One S3 backend unit has a lock file, and the other S3 backend unit has no lock file.
+After each scan, `git status --porcelain --untracked-files=all --ignored` in the sample repository must be empty.
+The lock file must stay byte for byte the same, and `TMPDIR` must be empty.
 
 ## AWS calls
 

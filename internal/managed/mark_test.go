@@ -348,8 +348,9 @@ func TestUnknownWhenShowCommandFails(t *testing.T) {
 	if !errors.Is(err, showErr) {
 		t.Fatalf("error %v does not wrap %v", err, showErr)
 	}
-	if !strings.Contains(err.Error(), bad) {
-		t.Fatalf("error %q does not name %s", err, bad)
+	// The error names the unit relative to the root, because the root can be a copy that is removed after the read.
+	if !strings.Contains(err.Error(), "show bad: backend down") || strings.Contains(err.Error(), root) {
+		t.Fatalf("error %q does not name the unit relative to %s", err, root)
 	}
 	if !reflect.DeepEqual(in.Resources, snapshot) {
 		t.Fatal("Mark changed the input")

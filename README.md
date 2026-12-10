@@ -30,6 +30,7 @@ One unit uses the S3 lock file, and the other unit uses a DynamoDB lock table.
 Each unit manages one bucket.
 A scan without a state profile must fail and name both units.
 A scan with a state profile must mark both buckets as managed and must not change the state bucket or the lock table.
+After each scan, `git status` in the sample repository must show no change.
 
 ```sh
 work=$(mktemp -d)
@@ -56,6 +57,9 @@ Only `show -json` and `state pull` get this profile.
 Swale never gives the discovery credentials to Terragrunt.
 Without `-state-profile`, Swale reads only local state.
 When Swale cannot read the state of a unit, the scan fails, writes nothing, and names each unit that it could not read.
+Swale reads the state in a private temporary copy of the repository, so that the repository stays unchanged.
+Swale removes the copy after the scan.
+Refer to [The repository stays unchanged](docs/iam-state-read-policy.md#the-repository-stays-unchanged).
 `swale watch` and `swale mcp` also accept `-state-profile`.
 Refer to the [state-read IAM policy](docs/iam-state-read-policy.md).
 

@@ -27,6 +27,21 @@ cp -R testdata/sample-repo "$out/repo"
 cat >"$out/repo/modules/empty/fixture.tf.json" <<'JSON'
 {"resource":{"terraform_data":{"fixture":{"input":"managed fixture"}}}}
 JSON
+# The local units keep their state next to terragrunt.hcl.
+# Terragrunt can delete the .terragrunt-cache directory at any time, so the state must not be there.
+cat >>"$out/repo/root.hcl" <<'HCL'
+
+remote_state {
+  backend = "local"
+  generate = {
+    path      = "backend.tf"
+    if_exists = "overwrite_terragrunt"
+  }
+  config = {
+    path = "${get_terragrunt_dir()}/terraform.tfstate"
+  }
+}
+HCL
 for unit in subnet vpc; do
   (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
 done
@@ -81,9 +96,48 @@ terraform {
 }
 HCL
   (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
-  # Remove the local Terraform data, so that Swale reads the state as from a new clone.
-  rm -rf "$out/repo/live/$unit/.terragrunt-cache"
 done
+
+# The sample repository is a git repository, as in real use.
+# The commit holds the lock file that the setup wrote for the remote unit.
+# The remote-dynamodb unit has no lock file, so that the scan could create one.
+# The local units use only the built-in terraform provider, so they have no lock file.
+# The commit does not hold the local Terraform data, so that Swale reads the state as from a new clone.
+find "$out/repo" -name .terragrunt-cache -type d -prune -exec rm -rf {} +
+rm -f "$out/repo/live/remote-dynamodb/.terraform.lock.hcl"
+git -C "$out/repo" init -q
+git -C "$out/repo" add -A
+git -C "$out/repo" -c user.name=swale -c user.email=swale@example.invalid commit -q -m "sample repository"
+(cd "$out/repo" && find . -name .terraform.lock.hcl -not -path './.git/*' -exec sha256sum {} + | sort) >"$out/lock-files.txt"
+if ! grep -qF ./live/remote/.terraform.lock.hcl "$out/lock-files.txt"; then
+  echo "The sample repository does not have the lock file of the remote unit." >&2
+  cat "$out/lock-files.txt" >&2
+  exit 1
+fi
+# Swale makes its temporary directories in this directory.
+export TMPDIR="$out/tmp"
+mkdir -p "$TMPDIR"
+
+# check_repo fails when a scan changed the sample repository or left a temporary directory.
+# The check also shows ignored files, so that a .gitignore file cannot hide a change.
+check_repo() {
+  local scan="$1" status
+  status="$(git -C "$out/repo" status --porcelain --untracked-files=all --ignored)"
+  if [ -n "$status" ]; then
+    printf '%s\n' "$status" >&2
+    echo "The $scan changed the sample repository." >&2
+    exit 1
+  fi
+  if ! (cd "$out/repo" && sha256sum -c --quiet "$out/lock-files.txt"); then
+    echo "The $scan changed a lock file." >&2
+    exit 1
+  fi
+  if [ -n "$(ls -A "$TMPDIR")" ]; then
+    ls -A "$TMPDIR" >&2
+    echo "The $scan left a temporary directory." >&2
+    exit 1
+  fi
+}
 vpc="$(aws --endpoint-url "$endpoint" ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)"
 ids=()
 for cidr in 172.31.252.0/28 172.31.253.0/28; do
@@ -218,6 +272,7 @@ if [ "$("$out/swale" list -dir "$out" | jq '.resources | length')" != 0 ]; then
   echo "discover without a state profile wrote resources." >&2
   exit 1
 fi
+check_repo "scan without a state profile"
 
 # The state profile is in a separate config file.
 # Discovery uses the fixture credentials in the environment, and it has no default profile in this file.
@@ -243,6 +298,7 @@ state_snapshot() {
 }
 state_snapshot >"$out/state-before.txt"
 AWS_CONFIG_FILE="$state_config" "$out/swale" discover -repo "$out/repo/live" -dir "$out" -state-profile swale-state
+check_repo "scan with a state profile"
 state_snapshot >"$out/state-after.txt"
 if ! diff -u "$out/state-before.txt" "$out/state-after.txt" >&2; then
   echo "The state read changed the state bucket, the lock table, or the bucket list." >&2
