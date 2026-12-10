@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/itstoni0/swale/internal/inventory"
 )
 
 // These tests replace package variables.
@@ -39,38 +41,35 @@ func TestEmptyChainFile(t *testing.T) {
 	}
 }
 
-func TestSecretName(t *testing.T) {
-	cases := map[string]bool{
-		"":                  false,
-		"   ":               false,
-		"___":               false,
-		"cidr_block":        false,
-		"PASSWORD":          true,
-		"master_password":   true,
-		"master-password":   true,
-		"session.token":     true,
-		"user_secret":       true,
-		"passphrase":        true,
-		"credential":        true,
-		"credentials":       true,
-		"session_token":     true,
-		"session token":     true,
-		"private":           false,
-		"private_id":        false,
-		"private_key":       true,
-		"private_key_data":  true,
-		"privatekey":        true,
-		"access":            false,
-		"my_access":         false,
-		"access_id":         false,
-		"access_key_id":     false,
-		"access_key":        true,
-		"accesskey":         true,
-		"secret_access_key": true,
+// TestSecretNameMatchesInventory fails when the ledger name rule and the inventory name rule differ.
+// The test checks behavior, so it also fails when the ledger gets its own copy of the rule.
+func TestSecretNameMatchesInventory(t *testing.T) {
+	names := []string{
+		"", "   ", "___", "cidr_block", "engine", "user", "name",
+		"password", "PASSWORD", "master_password", "master-password", "db_password_hash",
+		"passphrase", "secret", "user_secret", "secret_string", "client_secret",
+		"token", "session.token", "session_token", "session token", "api_token",
+		"credential", "credentials", "repository_credentials",
+		"private", "private_id", "private_key", "private_key_data", "privatekey", "PrivateKey",
+		"access", "my_access", "access_id", "access_key", "accesskey", "AccessKey", "secret_access_key",
+		"access_key_id", "ACCESS_KEY_ID", "aws_access_key_id", "AWS_ACCESS_KEY_ID",
+		"aws-access-key-id", "aws.access.key.id", "access key id", "AccessKeyId", "accessKeyID", "awsaccesskeyid",
+		"access_key_id_ref", "access_key_ids", "access_key_idle", "key_id", "kms_key_id", "KmsKeyId", "access_id_key",
 	}
-	for name, want := range cases {
-		if got := secretName(name); got != want {
-			t.Errorf("secretName(%q) = %v, want %v", name, got, want)
+	for _, name := range names {
+		res := inventory.Redact(inventory.Resource{Attributes: map[string]string{name: "plain-value"}})
+		inStore := res.Attributes[name] == Redacted
+		payload, err := json.Marshal(map[string]string{name: "plain-value"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan, err := redactPlan(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inLedger := !bytes.Contains(plan, []byte("plain-value"))
+		if inStore != inLedger {
+			t.Errorf("name %q: inventory redacts %v, ledger redacts %v", name, inStore, inLedger)
 		}
 	}
 }
@@ -128,7 +127,9 @@ func TestRedactPlan(t *testing.T) {
 		`{"after":["a"],"after_sensitive":{"x":true}}`:                                                                                                                  `{"after":"` + Redacted + `","after_sensitive":{"x":true}}`,
 		`{"after":"plain-text","after_sensitive":[true]}`:                                                                                                               `{"after":"` + Redacted + `","after_sensitive":[true]}`,
 		`{"after":"plain-text","after_sensitive":[false]}`:                                                                                                              `{"after":"plain-text","after_sensitive":[false]}`,
-		`{"access_key":"` + internalSecret + `","access_key_id":"AKIAEXAMPLE"}`:                                                                                         `{"access_key":"` + Redacted + `","access_key_id":"AKIAEXAMPLE"}`,
+		`{"access_key":"` + internalSecret + `","access_key_id":"AKIAEXAMPLE"}`:                                                                                         `{"access_key":"` + Redacted + `","access_key_id":"` + Redacted + `"}`,
+		`{"AWS_ACCESS_KEY_ID":"AKIAEXAMPLE","kms_key_id":"key-1"}`:                                                                                                      `{"AWS_ACCESS_KEY_ID":"` + Redacted + `","kms_key_id":"key-1"}`,
+		`{"after":{"AccessKeyId":"AKIAEXAMPLE","user":"ci"},"after_sensitive":{"user":false}}`:                                                                          `{"after":{"AccessKeyId":"` + Redacted + `","user":"ci"},"after_sensitive":{"user":false}}`,
 	}
 	for in, want := range cases {
 		got, err := redactPlan([]byte(in))

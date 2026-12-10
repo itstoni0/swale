@@ -6,14 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
+
+	"github.com/itstoni0/swale/internal/inventory"
 )
 
 // redactPlan returns plan JSON with each secret value removed.
 // An empty plan becomes null.
 // Terraform marks a secret with sensitive_values, after_sensitive, or before_sensitive.
 // A secret field name also marks a field.
-// The name rule is the same as the inventory store.
+// inventory.SecretName is the name rule, so the ledger and the inventory store use one rule.
 func redactPlan(raw []byte) (json.RawMessage, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return json.RawMessage("null"), nil
@@ -82,7 +83,7 @@ func redactObject(obj map[string]any) map[string]any {
 		if _, done := masked[key]; done {
 			continue
 		}
-		if secretName(key) {
+		if inventory.SecretName(key) {
 			out[key] = redactSecretValue(value)
 			continue
 		}
@@ -105,7 +106,7 @@ func applyMask(value, mask any) any {
 		}
 		out := make(map[string]any, len(obj))
 		for key, item := range obj {
-			if secretName(key) {
+			if inventory.SecretName(key) {
 				out[key] = redactSecretValue(item)
 				continue
 			}
@@ -174,59 +175,5 @@ func redactSecretValue(value any) any {
 		return value
 	default:
 		return Redacted
-	}
-}
-
-// secretWords are the name words that mark a secret field.
-// The set matches the inventory store.
-var secretWords = map[string]struct{}{
-	"password":    {},
-	"passphrase":  {},
-	"secret":      {},
-	"token":       {},
-	"credential":  {},
-	"credentials": {},
-}
-
-// secretName reports whether name marks a secret field.
-// The rule is the same as the inventory store.
-// The word is password, passphrase, secret, token, credential, or credentials.
-// The adjacent words private and key mark a field.
-// The adjacent words access and key mark a field when key is the last word.
-// The name access_key_id is not a secret field.
-func secretName(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" {
-		return false
-	}
-	parts := strings.FieldsFunc(lower, secretSep)
-	for i, part := range parts {
-		if _, ok := secretWords[part]; ok {
-			return true
-		}
-		if part == "private" && i+1 < len(parts) && parts[i+1] == "key" {
-			return true
-		}
-		if part == "access" && i+1 < len(parts) && parts[i+1] == "key" && i+2 == len(parts) {
-			return true
-		}
-	}
-	compact := strings.Join(parts, "")
-	if strings.HasSuffix(compact, "privatekey") {
-		return true
-	}
-	if strings.HasSuffix(compact, "accesskey") {
-		return true
-	}
-	return false
-}
-
-// secretSep reports whether r splits a field name into words.
-func secretSep(r rune) bool {
-	switch r {
-	case '_', '-', '.', ' ':
-		return true
-	default:
-		return false
 	}
 }

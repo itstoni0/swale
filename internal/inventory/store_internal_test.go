@@ -207,14 +207,32 @@ func TestSecretName(t *testing.T) {
 		"access":            false,
 		"my_access":         false,
 		"access_id":         false,
-		"access_key_id":     false,
+		"access_key_id":     true,
+		"ACCESS_KEY_ID":     true,
+		"Access_Key_Id":     true,
+		"aws_access_key_id": true,
+		"AWS_ACCESS_KEY_ID": true,
+		"aws-access-key-id": true,
+		"aws.access.key.id": true,
+		"access key id":     true,
+		"AccessKeyId":       true,
+		"accessKeyID":       true,
+		"accesskeyid":       true,
+		"awsaccesskeyid":    true,
+		"access_key_id_ref": false,
+		"access_key_ids":    false,
+		"access_key_idle":   false,
+		"key_id":            false,
+		"kms_key_id":        false,
+		"KmsKeyId":          false,
+		"access_id_key":     false,
 		"access_key":        true,
 		"accesskey":         true,
 		"secret_access_key": true,
 	}
 	for name, want := range cases {
-		if got := secretName(name); got != want {
-			t.Errorf("secretName(%q) = %v, want %v", name, got, want)
+		if got := SecretName(name); got != want {
+			t.Errorf("SecretName(%q) = %v, want %v", name, got, want)
 		}
 	}
 }

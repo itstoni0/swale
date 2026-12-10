@@ -45,7 +45,7 @@ func redactMap(in map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(in))
 	for key, value := range in {
-		if secretName(key) && value != "" && value != Redacted {
+		if SecretName(key) && value != "" && value != Redacted {
 			value = Redacted
 		}
 		out[key] = value
@@ -53,12 +53,17 @@ func redactMap(in map[string]string) map[string]string {
 	return out
 }
 
-// secretName reports whether name is a secret-bearing field.
+// SecretName reports whether name is a secret-bearing field.
+// The inventory store and the ledger use this one rule.
+// The case of name does not matter.
+// The characters _, -, ., and space split name into words.
 // The word is password, passphrase, secret, token, credential, or credentials.
 // The adjacent words private and key mark a field.
 // The adjacent words access and key mark a field when key is the last word.
-// The store does not treat access_key_id as a secret-bearing field.
-func secretName(name string) bool {
+// The adjacent words access, key, and id mark a field when id is the last word.
+// An access key ID is not a secret by itself, but it identifies a credential.
+// A name without separators, such as AccessKeyId, matches by its suffix.
+func SecretName(name string) bool {
 	lower := strings.ToLower(strings.TrimSpace(name))
 	if lower == "" {
 		return false
@@ -74,13 +79,15 @@ func secretName(name string) bool {
 		if part == "access" && i+1 < len(parts) && parts[i+1] == "key" && i+2 == len(parts) {
 			return true
 		}
+		if part == "access" && i+2 < len(parts) && parts[i+1] == "key" && parts[i+2] == "id" && i+3 == len(parts) {
+			return true
+		}
 	}
 	compact := strings.Join(parts, "")
-	if strings.HasSuffix(compact, "privatekey") {
-		return true
-	}
-	if strings.HasSuffix(compact, "accesskey") {
-		return true
+	for _, suffix := range []string{"privatekey", "accesskey", "accesskeyid"} {
+		if strings.HasSuffix(compact, suffix) {
+			return true
+		}
 	}
 	return false
 }

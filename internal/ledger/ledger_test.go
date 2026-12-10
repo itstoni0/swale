@@ -988,3 +988,51 @@ func readJSON(t *testing.T, path string, dest any) {
 		t.Fatalf("json %s: %v", path, err)
 	}
 }
+
+// TestVerifyLedgerWrittenBeforeAccessKeyIDRule checks a chain that the ledger wrote before it redacted access_key_id.
+// The fixture holds the plain value AKIAEXAMPLE in two records.
+// The hash covers the stored plan, so the ledger must not change the stored plan on read.
+func TestVerifyLedgerWrittenBeforeAccessKeyIDRule(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("testdata", "before-access-key-id", "chain.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lg, dir := openLedger(t)
+	if err := os.WriteFile(chainPath(dir), fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	br, bad, err := lg.Verify(context.Background())
+	if err != nil || bad {
+		t.Fatalf("old chain: broken=%v %+v err=%v", bad, br, err)
+	}
+	recs, err := lg.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 2 || !bytes.Contains(recs[0].Plan, []byte(`"access_key_id":"AKIAEXAMPLE"`)) {
+		t.Fatalf("old records changed on read: %+v", recs)
+	}
+
+	in := sampleInput()
+	in.ID = "chg-3"
+	in.Plan = []byte(`{"access_key_id":"AKIAEXAMPLE3","Aws_Access_Key_Id":"AKIAEXAMPLE4","kms_key_id":"key-1"}`)
+	rec := mustAppend(t, lg, in)
+	if rec.PrevHash != recs[1].Hash {
+		t.Fatalf("prev hash %q, want %q", rec.PrevHash, recs[1].Hash)
+	}
+	want := `{"Aws_Access_Key_Id":"` + ledger.Redacted + `","access_key_id":"` + ledger.Redacted + `","kms_key_id":"key-1"}`
+	if string(rec.Plan) != want {
+		t.Fatalf("plan %s, want %s", rec.Plan, want)
+	}
+	data := chainBytes(t, dir)
+	if bytes.Contains(data, []byte("AKIAEXAMPLE3")) || bytes.Contains(data, []byte("AKIAEXAMPLE4")) {
+		t.Fatalf("chain holds a new access key id:\n%s", data)
+	}
+	if !bytes.HasPrefix(data, fixture) {
+		t.Fatal("append changed an old record")
+	}
+	br, bad, err = lg.Verify(context.Background())
+	if err != nil || bad {
+		t.Fatalf("mixed chain: broken=%v %+v err=%v", bad, br, err)
+	}
+}

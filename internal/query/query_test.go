@@ -208,6 +208,42 @@ func TestRedactsSecretValues(t *testing.T) {
 	}
 }
 
+// TestRedactsAccessKeyIDWrittenBeforeTheRule reads a stored line that the store wrote before it redacted access_key_id.
+func TestRedactsAccessKeyIDWrittenBeforeTheRule(t *testing.T) {
+	dir := t.TempDir()
+	st, err := inventory.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := `{"number":1,"author":"swale","reason":"startup","source":"poll","time":"2026-12-01T10:00:00Z","resource":{"type":"aws_db_instance","id":"db-1","managed":"unknown","attributes":{"access_key_id":"AKIAEXAMPLE1","kms_key_id":"key-1"},"tags":{"AWS_ACCESS_KEY_ID":"AKIAEXAMPLE2"}}}` + "\n"
+	writeRawVersion(t, st, dir, line)
+	e := query.New(st)
+	ctx := t.Context()
+	var outputs []any
+	list, err := e.List(ctx, "", "")
+	outputs = append(outputs, list, err)
+	show, err := e.Show(ctx, "aws_db_instance/db-1")
+	outputs = append(outputs, show, err)
+	history, err := e.History(ctx, "aws_db_instance/db-1")
+	outputs = append(outputs, history, err)
+	changes, err := e.Changes(ctx, "2026-01-01T00:00:00Z")
+	outputs = append(outputs, changes, err)
+	for i := 0; i < len(outputs); i += 2 {
+		if outputs[i+1] != nil {
+			t.Fatal(outputs[i+1])
+		}
+		text := encode(t, outputs[i])
+		if strings.Contains(text, "AKIAEXAMPLE") {
+			t.Fatalf("output %d holds an access key id: %s", i/2, text)
+		}
+		for _, field := range []string{`"access_key_id":"` + inventory.Redacted + `"`, `"AWS_ACCESS_KEY_ID":"` + inventory.Redacted + `"`, `"kms_key_id":"key-1"`} {
+			if !strings.Contains(text, field) {
+				t.Fatalf("output %d does not hold %s: %s", i/2, field, text)
+			}
+		}
+	}
+}
+
 // writeRawVersion writes line as the only version of its resource in dir.
 // It finds the file name with a Put of the same resource and then replaces the file.
 func writeRawVersion(t *testing.T, st *inventory.FileStore, dir, line string) {

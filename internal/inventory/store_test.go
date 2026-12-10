@@ -599,6 +599,7 @@ func TestSecretValuesStayOutOfTheStore(t *testing.T) {
 		"token-secret-value",
 		"private-key-secret",
 		"credential-secret",
+		"sample-key-id",
 	} {
 		if bytes.Contains(data, []byte(secret)) {
 			t.Fatalf("file holds secret %q:\n%s", secret, data)
@@ -607,7 +608,7 @@ func TestSecretValuesStayOutOfTheStore(t *testing.T) {
 	if !bytes.Contains(data, []byte(inventory.Redacted)) {
 		t.Fatal("file does not record the redacted marker")
 	}
-	if rec.Resource.Attributes["access_key_id"] != "sample-key-id" {
+	if rec.Resource.Attributes["access_key_id"] != inventory.Redacted {
 		t.Fatalf("access_key_id %q", rec.Resource.Attributes["access_key_id"])
 	}
 	if rec.Resource.Attributes["cidr_block"] != "10.0.0.0/16" {
