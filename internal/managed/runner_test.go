@@ -310,6 +310,7 @@ func envProbe(t *testing.T) (work, envFile string) {
 		"AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
 		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
 		"AWS_EC2_METADATA_DISABLED", "TG_BACKEND_BOOTSTRAP", "TF_CLI_ARGS_init",
+		"TF_PLUGIN_CACHE_DIR",
 	}
 	script := "#!/bin/sh\n"
 	for _, name := range vars {
@@ -457,8 +458,22 @@ func TestExecRunnerWithoutStateProfileHidesCredentials(t *testing.T) {
 			"AWS_SHARED_CREDENTIALS_FILE=/dev/null",
 			"TG_BACKEND_BOOTSTRAP=false",
 			"TF_CLI_ARGS_init=-lock=false",
+			"TF_PLUGIN_CACHE_DIR=<unset>",
 		})
 	}
+}
+
+func TestExecRunnerSetsThePluginCache(t *testing.T) {
+	work, envFile := envProbe(t)
+	t.Setenv("TF_PLUGIN_CACHE_DIR", "/user/plugin-cache")
+	runner := managed.ExecRunner{PluginCacheDir: "/scan/plugin-cache"}
+	for _, args := range [][]string{{"show", "-json"}, {"state", "pull"}, {"find", "--json"}} {
+		env := runProbe(t, runner, work, envFile, "terragrunt", args...)
+		assertLines(t, env, []string{"TF_PLUGIN_CACHE_DIR=/scan/plugin-cache"})
+	}
+	// Without a plugin cache, the command does not get the plugin cache of the Swale process.
+	env := runProbe(t, managed.ExecRunner{}, work, envFile, "terragrunt", "show", "-json")
+	assertLines(t, env, []string{"TF_PLUGIN_CACHE_DIR=<unset>"})
 }
 
 func TestExecRunnerRejectsInvalidStateProfile(t *testing.T) {

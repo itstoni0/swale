@@ -39,8 +39,13 @@ type Runner interface {
 // ExecRunner gives the profile only to a state-read command: `show -json` and `state pull`.
 // `terragrunt find --json` does not get the profile.
 // An empty StateProfile gives no AWS credentials to any command.
+//
+// PluginCacheDir is the Terraform provider plugin cache directory for each command.
+// An empty PluginCacheDir gives the command no plugin cache.
+// ExecRunner does not give the plugin cache of the Swale process to a command.
 type ExecRunner struct {
-	StateProfile string
+	StateProfile   string
+	PluginCacheDir string
 }
 
 // Run runs one allowlisted command in dir.
@@ -60,6 +65,9 @@ func (r ExecRunner) Run(ctx context.Context, dir string, name string, args ...st
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = commandEnv()
+	if r.PluginCacheDir != "" {
+		cmd.Env = append(cmd.Env, "TF_PLUGIN_CACHE_DIR="+r.PluginCacheDir)
+	}
 	if r.StateProfile != "" && stateRead(args) {
 		cmd.Env = stateEnv(cmd.Env, r.StateProfile)
 	}

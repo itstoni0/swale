@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -364,5 +365,135 @@ func TestStateProfileFlag(t *testing.T) {
 		if err := run(ctx, []string{op, "-dir", dir, "-state-profile", "state-reader"}, io.Discard); err == nil || !strings.Contains(err.Error(), "state-profile") {
 			t.Fatalf("%s accepted -state-profile: %v", op, err)
 		}
+	}
+}
+
+// repoDigest returns one line for each entry under root, with the mode, the modification time, and the content.
+func repoDigest(t *testing.T, root string) []string {
+	t.Helper()
+	var lines []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		line := path + " " + info.Mode().String() + " " + info.ModTime().String()
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			line += " " + string(data)
+		}
+		lines = append(lines, line)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// writingTerragrunt puts a terragrunt script on PATH that finds one unit.
+// Like the automatic terraform init, the script writes a lock file and a cache directory into the unit directory.
+// The script reads the unit state only when it gets the state-reader profile and a plugin cache directory.
+func writingTerragrunt(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	script := `#!/bin/sh
+case "$1" in
+find) echo '[{"type":"unit","path":"remote"}]' ;;
+show)
+  printf '# changed by init\n' > .terraform.lock.hcl
+  mkdir -p .terragrunt-cache/hash && : > .terragrunt-cache/hash/main.tf
+  if [ ! -d "${TF_PLUGIN_CACHE_DIR:-}" ]; then
+    echo 'no plugin cache directory' >&2
+    exit 7
+  fi
+  if [ "${AWS_PROFILE-}" = state-reader ]; then
+    echo '{"values":{"root_module":{"resources":[{"mode":"managed","values":{"id":"subnet-1"}}]}}}'
+  else
+    echo 'No valid credential sources found' >&2
+    exit 1
+  fi ;;
+*) exit 9 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "terragrunt"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestDiscoveryLeavesTheRepositoryUnchanged(t *testing.T) {
+	ctx := t.Context()
+	top, dir := t.TempDir(), t.TempDir()
+	temp := t.TempDir()
+	origSources, origCaller := sources, callerOf
+	defer func() { sources, callerOf = origSources, origCaller }()
+	offlineAWS(t)
+	callerOf = func(context.Context, *awsread.Session) (awsread.Caller, error) {
+		return awsread.Caller{AccountID: "000000000000", Region: "us-east-1"}, nil
+	}
+	sources = subnets("subnet-1", "subnet-2")
+	writingTerragrunt(t)
+	for rel, data := range map[string]string{
+		".git/HEAD":                       "ref: refs/heads/main\n",
+		"root.hcl":                        "# root\n",
+		"live/remote/terragrunt.hcl":      "# unit\n",
+		"live/remote/.terraform.lock.hcl": "# lock\n",
+	} {
+		path := filepath.Join(top, rel)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := filepath.Join(top, "live")
+	before := repoDigest(t, top)
+	t.Setenv("TMPDIR", temp)
+
+	check := func(scan string) {
+		t.Helper()
+		if after := repoDigest(t, top); !reflect.DeepEqual(after, before) {
+			t.Fatalf("the %s changed the repository\nbefore: %v\nafter:  %v", scan, before, after)
+		}
+		entries, err := os.ReadDir(temp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Fatalf("the %s left %d temporary entries", scan, len(entries))
+		}
+	}
+
+	// A failed state read leaves the repository unchanged and removes the copy.
+	err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo}, io.Discard)
+	var unread *managed.UnreadError
+	if !errors.As(err, &unread) || !reflect.DeepEqual(unread.Units, []string{"remote"}) {
+		t.Fatalf("discover without a state profile = %v", err)
+	}
+	check("failed scan")
+
+	// A successful state read leaves the repository unchanged, removes the copy, and marks the resource.
+	if err := run(ctx, []string{"discover", "-dir", dir, "-repo", repo, "-state-profile", "state-reader"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	check("scan")
+	inv, err := current(ctx, filepath.Join(dir, storeDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := map[string]inventory.ManagedStatus{}
+	for _, res := range inv.Resources {
+		status[res.ID] = res.Managed
+	}
+	if want := map[string]inventory.ManagedStatus{"subnet-1": inventory.StatusManaged, "subnet-2": inventory.StatusUnmanaged}; !reflect.DeepEqual(status, want) {
+		t.Fatalf("status = %v, want %v", status, want)
 	}
 }

@@ -110,8 +110,10 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 			}
 			runErr = parseErr
 		}
-		unread = errors.Join(unread, fmt.Errorf("show %s: %w", dir, runErr))
-		units = append(units, relUnit(root, dir))
+		// The error names the unit relative to root, because root can be a copy that is removed after the read.
+		unit := relUnit(root, dir)
+		unread = errors.Join(unread, fmt.Errorf("show %s: %w", unit, runErr))
+		units = append(units, unit)
 	}
 	assign(out.Resources, known, unread != nil)
 	if unread != nil {

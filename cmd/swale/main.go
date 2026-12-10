@@ -95,10 +95,18 @@ func (w workspace) scan(ctx context.Context, path string, when time.Time) (scan.
 }
 
 // mark sets the managed status of each resource from the state of the units in the repository.
+// mark reads the state in a private copy of the repository, so that the repository stays unchanged.
+// mark removes the copy also when the state read fails.
 // Only the state-read commands get the state profile.
 // When a unit state could not be read and the user gave no state profile, the error tells that Swale did not read remote state.
-func (w workspace) mark(ctx context.Context, inv inventory.Inventory) (inventory.Inventory, error) {
-	marked, err := managed.Mark(ctx, managed.ExecRunner{StateProfile: w.stateProfile}, w.repo, inv)
+func (w workspace) mark(ctx context.Context, inv inventory.Inventory) (marked inventory.Inventory, err error) {
+	repo, err := managed.CopyRepo(ctx, w.repo)
+	if err != nil {
+		return inv, fmt.Errorf("mark resources: %w", err)
+	}
+	defer func() { err = errors.Join(err, repo.Remove()) }()
+	runner := managed.ExecRunner{StateProfile: w.stateProfile, PluginCacheDir: repo.PluginCacheDir}
+	marked, err = managed.Mark(ctx, runner, repo.Root, inv)
 	var unread *managed.UnreadError
 	if w.stateProfile == "" && errors.As(err, &unread) {
 		err = fmt.Errorf("%w; remote state was not read: no -state-profile was given, so Swale gave Terragrunt no AWS credentials", err)
