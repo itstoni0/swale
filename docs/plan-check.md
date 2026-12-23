@@ -114,7 +114,7 @@ A request with an empty list permits no change.
 | `SWL-CHK-004` | The plan deletes, replaces, or forgets a protected address, or moves it to an address without protection. A request does not change this. |
 | `SWL-CHK-005` | The plan deletes, replaces, or forgets an address, and no request names the address and the action. |
 | `SWL-CHK-006` | A request exists, and it does not name a create or an update. |
-| `SWL-CHK-007` | Terraform reports drift, also when the drift does not cause a change. |
+| `SWL-CHK-007` | Terraform reports drift that the code can set, also when the drift does not cause a change. Refer to [Drift](#drift). |
 | `SWL-CHK-008` | The inventory records a resource of the plan as removed. |
 | `SWL-CHK-009` | The last complete scan is older than `-max-age`, or there is no complete scan. |
 | `SWL-CHK-010` | The plan runs a provider action. A plan does not show the effect of an action. |
@@ -128,6 +128,30 @@ The plan must have the fields `errored`, `complete`, and `applyable`.
 Terraform 1.8 and later write them.
 The plan must have one entry in `resource_changes` for each resource that it holds.
 A plan with `-target` and a plan with `-refresh-only` thus fail.
+
+## Drift
+
+Terraform reports some differences that nobody made, for example a null that became an empty list.
+Swale compares the values before and after the drift.
+
+1. Null, an empty text, an empty list, and an empty map are the same, at each depth.
+   When no difference is left, there is no finding.
+   A list that lost its last item is a difference.
+   A list with one empty block and an empty list are not the same.
+2. A difference in an attribute that the configuration of the resource sets is a finding.
+3. A difference only in attributes that the configuration does not set is not a finding.
+   The verdict lists the resource and the names of the attributes in `drift_not_configured`.
+   A person must read that list, because it can show a real change that the code does not control.
+
+These cases are always a finding:
+
+- The drift deleted the object, or `id`, `arn`, or the identity of the object changed.
+- The object is deposed, or a value is not known.
+- The plan holds no configuration for the resource that Swale can read.
+- The difference is in a value that holds an object, and the configuration does not show that value.
+  The configuration in a plan does not hold a `dynamic` block, so Swale cannot prove that the code does not set it.
+  This includes a map, for example a map of labels.
+- The number of blocks of one type is not the same in the configuration, before the drift, and after the drift.
 
 ## Verdict
 
@@ -143,12 +167,16 @@ A plan with `-target` and a plan with `-refresh-only` thus fail.
       "reason": "The plan deletes this address, and no request names this address with the action delete."
     }
   ],
-  "protected_not_in_plan": []
+  "protected_not_in_plan": [],
+  "drift_not_configured": [
+    {"address": "demo_bucket.logs", "attributes": ["etag"]}
+  ]
 }
 ```
 
 The command writes the verdict on one line.
 `last_scan` is null when you do not give `-dir`, and when there is no complete scan.
+`drift_not_configured` does not change the result.
 `address` is empty when the finding is not about one address.
 The verdict for the same input is the same, except when time makes the inventory too old.
 The verdict holds no attribute value from the plan.

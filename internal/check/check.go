@@ -38,7 +38,7 @@ const (
 	RuleProtected      = "SWL-CHK-004" // The plan deletes, replaces, forgets, or moves away a protected address.
 	RuleDestroy        = "SWL-CHK-005" // The request does not name a delete, a replacement, or a forget.
 	RuleRequest        = "SWL-CHK-006" // The request does not name a different change.
-	RuleDrift          = "SWL-CHK-007" // Terraform reports drift.
+	RuleDrift          = "SWL-CHK-007" // Terraform reports drift that the configuration can set.
 	RuleRemoved        = "SWL-CHK-008" // The inventory records the resource as removed.
 	RuleInventoryAge   = "SWL-CHK-009" // The inventory is too old or has no complete scan.
 	RuleInvocation     = "SWL-CHK-010" // The plan runs a provider action.
@@ -80,6 +80,9 @@ type Verdict struct {
 	// ProtectedNotInPlan holds each protected address that covers nothing in the plan.
 	// It shows an address with an error. It does not change the result.
 	ProtectedNotInPlan []string `json:"protected_not_in_plan"`
+	// DriftNotConfigured holds drift in attributes that the configuration does not set.
+	// A person must see it. It does not change the result.
+	DriftNotConfigured []UnsetDrift `json:"drift_not_configured"`
 }
 
 // Finding is one problem.
@@ -101,7 +104,7 @@ func Hash(plan []byte) string {
 // Run checks one plan.
 // The verdict for the same input is the same, byte for byte.
 func Run(in Input) Verdict {
-	v := Verdict{Result: Pass, PlanSHA256: Hash(in.Plan), Findings: []Finding{}, ProtectedNotInPlan: []string{}}
+	v := Verdict{Result: Pass, PlanSHA256: Hash(in.Plan), Findings: []Finding{}, ProtectedNotInPlan: []string{}, DriftNotConfigured: []UnsetDrift{}}
 	if in.Expect != "" && in.Expect != v.PlanSHA256 {
 		v.add(RulePlanHash, "", "The plan is not the plan that has the expected hash.")
 	}
@@ -109,7 +112,7 @@ func Run(in Input) Verdict {
 		v.checkAge(*in.Inventory)
 	}
 	if p, changes, ok := v.read(in.Plan); ok {
-		v.checkDrift(p.ResourceDrift)
+		v.checkDrift(p)
 		v.checkInvocations(p.ActionInvocations)
 		v.checkChanges(changes, in)
 	}
@@ -137,16 +140,6 @@ func (v *Verdict) checkAge(inv Inventory) {
 		v.add(RuleInventoryAge, "", "The time of the last scan is in the future, so the age of the inventory is not known.")
 	case age > inv.MaxAge:
 		v.add(RuleInventoryAge, "", fmt.Sprintf("The last complete scan is older than %s. Run swale discover.", inv.MaxAge))
-	}
-}
-
-func (v *Verdict) checkDrift(drift []resourceChange) {
-	for i, rc := range drift {
-		c, err := rc.understand()
-		if err != nil {
-			v.add(RulePlanUnknown, c.address, fmt.Sprintf("Swale does not understand resource_drift[%d]: %v.", i, err))
-		}
-		v.add(RuleDrift, c.address, "Terraform reports that this resource changed outside Terraform. Bring the change into the code or undo it, and make a new plan.")
 	}
 }
 

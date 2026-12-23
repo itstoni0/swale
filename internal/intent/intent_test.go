@@ -176,3 +176,18 @@ func TestCovers(t *testing.T) {
 		t.Error("the zero address covers an address")
 	}
 }
+
+func TestConfig(t *testing.T) {
+	for text, want := range map[string]string{
+		"a_b.c": "a_b.c", `a_b.c["x.y"]`: "a_b.c", `module.m["x"].module.n[0].a_b.c[1]`: "m n a_b.c",
+	} {
+		a, err := ParseAddress(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		modules, resource := a.Config()
+		if got := strings.Join(append(modules, resource), " "); got != want {
+			t.Errorf("Config of %s = %s, want %s", text, got, want)
+		}
+	}
+}

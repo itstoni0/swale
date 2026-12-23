@@ -91,6 +91,17 @@ func (a Address) Covers(b Address) bool {
 	})
 }
 
+// Config returns the place of a managed resource in a configuration.
+// It returns the names of the module calls and the resource address in the last module, with no keys.
+func (a Address) Config() (modules []string, resource string) {
+	parts := a.parts
+	for len(parts) > 3 {
+		modules = append(modules, parts[1])
+		parts = parts[3:]
+	}
+	return modules, strings.Join(parts[:len(parts)-1], ".")
+}
+
 // segment is one name of an address with its key.
 type segment struct{ name, key string }
 

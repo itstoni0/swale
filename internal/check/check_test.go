@@ -204,7 +204,7 @@ func TestChanges(t *testing.T) {
 		{"outputs", document(`"output_changes":{"a":{"actions":["create"]},"b":{"actions":["update"]},"c":{"actions":["no-op"]},"d":{"actions":["delete"],"before":"` + secret + `"}}`), Input{}, []string{"005 output.d"}},
 		{"outputs with a request", document(`"output_changes":{"a":{"actions":["create"]},"b":{"actions":["update"]},"d":{"actions":["delete"]}}`), Input{Request: requestOf("update output.b", "delete output.d")}, []string{"006 output.a"}},
 		{"protected output", document(`"output_changes":{"d":{"actions":["delete"]}}`), Input{Intent: intentOf("output.d"), Request: requestOf("delete output.d")}, []string{"004 output.d"}},
-		{"drift", document(`"resource_drift":[`+entry("a_b.c", "update")+`,`+entry("module.m.a_b.d", "delete")+`]`, `"relevant_attributes":[{"resource":"a_b.c","attribute":["id"]}]`), Input{Request: requestOf("update a_b.c", "delete module.m.a_b.d")}, []string{"007 a_b.c", "007 module.m.a_b.d"}},
+		{"drift", document(`"resource_drift":[`+entry("a_b.c", "delete")+`,`+entry("module.m.a_b.d", "delete")+`]`, `"relevant_attributes":[{"resource":"a_b.c","attribute":["id"]}]`), Input{Request: requestOf("delete a_b.c", "delete module.m.a_b.d")}, []string{"007 a_b.c", "007 module.m.a_b.d"}},
 		{"unknown drift", document(`"resource_drift":[{"address":"` + secret + `"}]`), Input{}, []string{"001", "007"}},
 		{"provider actions", document(`"action_invocations":[{"address":"action.a_b.c"},{"address":"` + secret + `"},7]`), Input{Request: requestOf()}, []string{"010", "010", "010 action.a_b.c"}},
 		{"bad protection", planOf(entry("a_b.c", "no-op")), Input{Intent: intentOf("a_b.*")}, []string{"004"}},
