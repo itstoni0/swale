@@ -785,3 +785,29 @@ func TestFindFailureIsNotUnreadError(t *testing.T) {
 		t.Fatalf("find failure is an UnreadError: %v", err)
 	}
 }
+
+// TestGoogleResourcesMatchByType covers two Google Cloud types that have the same ID in state.
+func TestGoogleResourcesMatchByType(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeRunner{out: map[string][]byte{
+		commandKey(root, "terragrunt", "find", "--json"): []byte(`[{"type":"unit","path":"."}]`),
+		commandKey(root, "terragrunt", "show", "-json"): []byte(`{"values":{"root_module":{"resources":[
+			{"mode":"managed","type":"google_firebase_project","values":{"id":"projects/sample-project"}},
+			{"mode":"managed","type":"google_project_service","values":{"id":"sample-project/run.googleapis.com"}}
+		]}}}`),
+	}}
+	in := inventory.Inventory{Resources: []inventory.Resource{
+		{Type: "google_project", ID: "projects/sample-project"},
+		{Type: "google_firebase_project", ID: "projects/sample-project"},
+		{Type: "google_project_service", ID: "sample-project/run.googleapis.com"},
+	}}
+	got, err := managed.Mark(context.Background(), fake, root, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []inventory.ManagedStatus{inventory.StatusUnmanaged, inventory.StatusManaged, inventory.StatusManaged} {
+		if got.Resources[i].Managed != want {
+			t.Fatalf("%s is %s, want %s", got.Resources[i].Type, got.Resources[i].Managed, want)
+		}
+	}
+}

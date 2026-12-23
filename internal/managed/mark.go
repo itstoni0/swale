@@ -55,6 +55,7 @@ func (e *UnreadError) Unwrap() []error {
 // Mark returns a new resource list.
 // Mark leaves inv unchanged.
 // A resource is managed when its ID or its ARN is in state.
+// A Google Cloud resource is managed when its type and its ID are in state.
 // A resource is unmanaged when every unit state was read and the ID and the ARN are absent from state.
 // A resource is unknown when it has no ID and no ARN.
 // A resource is unknown when a unit state could not be read and the resource did not match other state.
@@ -208,6 +209,7 @@ type moduleState struct {
 // resourceState is one resource in show JSON.
 type resourceState struct {
 	Mode   string         `json:"mode"`
+	Type   string         `json:"type"`
 	Values map[string]any `json:"values"`
 }
 
@@ -237,8 +239,8 @@ func collect(mod *moduleState, ids map[string]struct{}) {
 		if res.Mode != "managed" {
 			continue
 		}
-		addIdentity(ids, res.Values["id"])
-		addIdentity(ids, res.Values["arn"])
+		addIdentity(ids, res.Type, res.Values["id"])
+		addIdentity(ids, res.Type, res.Values["arn"])
 	}
 	for i := range mod.ChildModules {
 		collect(&mod.ChildModules[i], ids)
@@ -248,7 +250,7 @@ func collect(mod *moduleState, ids map[string]struct{}) {
 // addIdentity stores a text ID or ARN.
 // addIdentity ignores a value that is not text.
 // addIdentity ignores blank text.
-func addIdentity(ids map[string]struct{}, value any) {
+func addIdentity(ids map[string]struct{}, typ string, value any) {
 	text, ok := value.(string)
 	if !ok {
 		return
@@ -257,7 +259,17 @@ func addIdentity(ids map[string]struct{}, value any) {
 	if text == "" {
 		return
 	}
-	ids[text] = struct{}{}
+	ids[identity(typ, text)] = struct{}{}
+}
+
+// identity returns the key that matches a resource with its state.
+// Two Google Cloud types can have the same ID, for example google_project and google_firebase_project.
+// The key of a Google Cloud resource thus holds the type.
+func identity(typ, id string) string {
+	if strings.HasPrefix(typ, "google_") {
+		return typ + "/" + id
+	}
+	return id
 }
 
 // assign sets Managed on each resource.
@@ -275,7 +287,7 @@ func resourceStatus(res inventory.Resource, known map[string]struct{}, unread bo
 		return inventory.StatusUnknown
 	}
 	if id != "" {
-		if _, ok := known[id]; ok {
+		if _, ok := known[identity(res.Type, id)]; ok {
 			return inventory.StatusManaged
 		}
 	}

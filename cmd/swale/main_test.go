@@ -149,9 +149,9 @@ func fakeTerragrunt(t *testing.T, repo string) {
 	t.Setenv("PATH", repo+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-func subnets(ids ...string) func() []scan.Source {
-	return func() []scan.Source {
-		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+func subnets(ids ...string) func(*awsread.Session) []scan.Source {
+	return func(*awsread.Session) []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context) ([]inventory.Resource, error) {
 			out := []inventory.Resource{}
 			for _, id := range ids {
 				out = append(out, inventory.Resource{Type: "aws_subnet", ID: id, Account: "000000000000", Region: "us-east-1", Managed: inventory.StatusUnknown})
@@ -201,7 +201,7 @@ func TestDiscovery(t *testing.T) {
 		t.Fatal("accepted a file as the store")
 	}
 
-	sources = func() []scan.Source { return []scan.Source{{Name: "broken"}} }
+	sources = func(*awsread.Session) []scan.Source { return []scan.Source{{Name: "broken"}} }
 	if _, err := w.run(ctx, "discover"); !errors.Is(err, scan.ErrNilDiscoverer) {
 		t.Fatalf("invalid source error = %v", err)
 	}
@@ -252,8 +252,8 @@ func TestDiscovery(t *testing.T) {
 
 	// A failed source still prints the summary and exits with an error.
 	failure := errors.New("fixture error")
-	sources = func() []scan.Source {
-		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+	sources = func(*awsread.Session) []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context) ([]inventory.Resource, error) {
 			return nil, failure
 		}}}
 	}

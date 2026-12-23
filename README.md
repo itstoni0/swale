@@ -75,6 +75,12 @@ The first scan after the upgrade adds one version that clears that Region, and t
 The command prints a JSON summary of the resources that were added, changed, and removed.
 `swale report` and `swale generate` read the current resources from the store.
 
+To read a Google Cloud project, refer to [Google Cloud](docs/google-cloud-read-permissions.md).
+
+```sh
+swale discover -provider gcp -project sample-project -repo /path/to/terragrunt/repo -dir "$work"
+```
+
 ## Keep the inventory current
 
 `swale watch` keeps the inventory current while it runs.

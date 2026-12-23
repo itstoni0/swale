@@ -1,4 +1,4 @@
-// Package inventory holds the resources that discovery finds in one AWS account and Region.
+// Package inventory holds the resources that discovery finds in an AWS account and Region or in a Google Cloud project.
 //
 // The inventory never holds a secret value.
 // A secret-bearing attribute keeps its name, and its value is Redacted.
@@ -35,12 +35,14 @@ var (
 	ErrInvalidStatus = errors.New("resource has an invalid managed status")
 )
 
-// Inventory is the list of resources in one AWS account and Region.
+// Inventory is a list of cloud resources.
 type Inventory struct {
 	Resources []Resource `json:"resources"`
 }
 
-// Resource is one AWS resource that discovery found.
+// Resource is one cloud resource that discovery found.
+// Account is the AWS account ID or the Google Cloud project ID.
+// A Google Cloud resource has no ARN.
 type Resource struct {
 	Type       string            `json:"type"`
 	ID         string            `json:"id"`
