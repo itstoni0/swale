@@ -95,6 +95,7 @@ When a scan takes more time than the interval, Swale skips the scans that were d
 Two scans never run at the same time.
 
 Each scan appends one JSON line to `scan-log.jsonl` in the output directory.
+`swale discover` also appends this line.
 The line holds the scan time, the counts by type, and the IDs that were added, changed, and removed.
 The line also holds the names of the discoverers that failed and the error text.
 A failed scan does not stop the command.
@@ -109,6 +110,7 @@ For an MCP client, set the command to `swale` and the arguments to
 The stdio server exposes the same discover, report, and generate operations.
 It also exposes the `ledger_append`, `ledger_verify`, and `ledger_export` tools.
 It also exposes the list, show, history, blame, and changes queries as tools with the same names.
+It also exposes the `check` tool.
 Add `-refresh 15m` to the arguments, so that the server keeps the inventory current while it runs.
 The refresh uses the same schedule and the same scan log as `swale watch`.
 A discover tool call and a refresh scan never run at the same time.
@@ -116,6 +118,19 @@ When Swale cannot write to the scan log, the server stops with an error.
 
 Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
 The generated unit sources and the materialized stack have separate paths.
+
+## Check a plan before an apply
+
+`swale check` tells if one Terraform plan is safe to apply.
+It compares the plan with the intent file of the stack, with an optional request, and with the inventory.
+It writes one JSON verdict and exits with status 1 when the plan is not safe or when Swale does not understand it.
+
+```sh
+terraform show -json plan.tfplan > plan.json
+swale check -plan plan.json -intent swale.json -request request.json -dir "$work"
+```
+
+Refer to [Check a Terraform plan](docs/plan-check.md) for the file formats, the rules, and the hash.
 
 ## Record changes in the ledger
 

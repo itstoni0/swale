@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,5 +58,45 @@ func TestAppendReportsErrors(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, watch.LogFile)); !os.IsNotExist(err) {
 		t.Fatalf("a failed encode created the log: %v", err)
+	}
+}
+
+func TestLastComplete(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, watch.LogFile)
+	last := func(want time.Time) {
+		t.Helper()
+		if got, err := watch.LastComplete(path); err != nil || !got.Equal(want) {
+			t.Fatalf("LastComplete = %v, %v, want %v", got, err, want)
+		}
+	}
+	last(time.Time{})
+	partial := scanSummary()
+	partial.Failed = []string{"s3"}
+	for i, e := range []watch.Entry{
+		watch.NewEntry(start, scanSummary(), errString("source s3 failed")),
+		watch.NewEntry(start.Add(time.Minute), scanSummary(), nil),
+		watch.NewEntry(start.Add(2*time.Minute), partial, nil),
+		watch.NewEntry(start.Add(3*time.Minute), scanSummary(), errString("source s3 failed")),
+	} {
+		if err := watch.Append(path, e); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			last(time.Time{})
+		} else {
+			last(start.Add(time.Minute))
+		}
+	}
+	if _, err := watch.LastComplete(dir); err == nil {
+		t.Fatal("read a directory as the log")
+	}
+	for _, line := range []string{"not JSON\n", "{}\n", `{"time":"2026-12`} {
+		if err := os.WriteFile(path, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := watch.LastComplete(path); err == nil || !strings.Contains(err.Error(), "line 1 is not valid") {
+			t.Fatalf("LastComplete of %q = %v", line, err)
+		}
 	}
 }

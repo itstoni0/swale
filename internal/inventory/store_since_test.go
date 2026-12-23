@@ -117,3 +117,28 @@ func versionKeys(recs []inventory.Record) []string {
 	}
 	return out
 }
+
+func TestRemovedReturnsOnlyResourcesThatAreGone(t *testing.T) {
+	ctx := t.Context()
+	st, _ := openStore(t)
+	for _, id := range []string{"subnet-3", "subnet-2", "subnet-1"} {
+		mustPut(t, st, changeFor(inventory.Resource{Type: "aws_subnet", ID: id, Managed: inventory.StatusManaged}))
+	}
+	for _, id := range []string{"subnet-3", "subnet-2", "subnet-1"} {
+		if _, _, err := st.Remove(ctx, inventory.Removal{ID: "aws_subnet/" + id, Author: "swale", Reason: "gone", Source: inventory.SourcePoll}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A resource that came back is not removed.
+	mustPut(t, st, changeFor(inventory.Resource{Type: "aws_subnet", ID: "subnet-2", Managed: inventory.StatusManaged}))
+	mustPut(t, st, changeFor(vpc(inventory.StatusManaged)))
+	recs, err := inventory.Removed(ctx, st)
+	if err != nil || len(recs) != 2 || recs[0].ID != "aws_subnet/subnet-1" || recs[1].ID != "aws_subnet/subnet-3" {
+		t.Fatalf("Removed = %+v, %v", recs, err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := inventory.Removed(stopped, st); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v", err)
+	}
+}
