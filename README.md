@@ -112,7 +112,7 @@ For an MCP client, set the command to `swale` and the arguments to
 The stdio server exposes the same discover, report, and generate operations.
 It also exposes the `ledger_append`, `ledger_verify`, and `ledger_export` tools.
 It also exposes the list, show, history, blame, and changes queries as tools with the same names.
-It also exposes the `check` tool.
+It also exposes the `check` tool and the `context` tool.
 Add `-refresh 15m` to the arguments, so that the server keeps the inventory current while it runs.
 The refresh uses the same schedule and the same scan log as `swale watch`.
 A discover tool call and a refresh scan never run at the same time.
@@ -133,6 +133,33 @@ swale check -plan plan.json -intent swale.json -request request.json -dir "$work
 ```
 
 Refer to [Check a Terraform plan](docs/plan-check.md) for the file formats, the rules, and the hash.
+
+## Give an agent the context of a stack
+
+`swale context` writes one Markdown page that an agent reads before it changes a stack.
+
+```sh
+swale context -dir "$work" -intent swale.json
+```
+
+The page holds the purpose, the age of the inventory, the protected addresses, and the rules.
+It also holds the live resources with their managed status, the last changes, and the steps of a change.
+Swale writes facts from the intent file, the inventory store, the scan log, and the ledger.
+It does not call a cloud or a model.
+
+- `-json` writes the same content as JSON.
+- The page calls the inventory old when the last complete scan is older than 24 hours, which is the default of `swale check`.
+- The output for the same input is the same, byte for byte, except when time makes the inventory old.
+- The Markdown page has a limit of 32 KiB.
+  The JSON has the same items, but it is larger than the Markdown.
+  Above the limit, Swale removes the changes that a scan saw first, then the managed resources, and the protected addresses last.
+  The page names each part that it cut and the command that shows all of it.
+- Names, tags, and reasons from the cloud and the ledger are data that other people can write.
+  Swale writes them as inline code on one line and replaces each character that is not visible.
+- Swale redacts the values of secret fields.
+  It cannot find a secret in free text, so do not write a secret in the intent file, in a name, or in a reason.
+
+The MCP tool `context` has the inputs `intent` and `json`.
 
 ## Record changes in the ledger
 
