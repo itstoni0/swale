@@ -330,8 +330,9 @@ func TestMCPRefresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
+	// The two scans of the loop and the discover call each write one entry.
 	entries := readLog(t, dir)
-	if len(entries) != 2 || len(entries[0].Added) != 1 || entries[1].Unchanged != 1 {
+	if len(entries) != 3 || len(entries[0].Added) != 1 || entries[1].Unchanged != 1 || entries[2].Unchanged != 1 {
 		t.Fatalf("entries = %+v", entries)
 	}
 }

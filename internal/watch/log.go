@@ -1,10 +1,13 @@
 package watch
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 // LogFile is the name of the scan log in the output directory.
@@ -49,4 +52,31 @@ func Append(path string, e Entry) error {
 		return fmt.Errorf("append to the scan log: %w", err)
 	}
 	return nil
+}
+
+// LastComplete returns the start time of the last complete scan in the scan log at path.
+// A scan is complete when it has no error and no failed discoverer.
+// LastComplete returns the zero time when the log is absent or has no complete scan.
+// LastComplete returns an error when a line of the log is not valid.
+func LastComplete(path string) (time.Time, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read the scan log: %w", err)
+	}
+	var last time.Time
+	number := 0
+	for line := range bytes.Lines(data) {
+		number++
+		var e Entry
+		if err := json.Unmarshal(line, &e); err != nil || e.Time.IsZero() {
+			return time.Time{}, fmt.Errorf("read the scan log: line %d is not valid", number)
+		}
+		if e.Error == "" && len(e.Failed) == 0 {
+			last = e.Time.UTC()
+		}
+	}
+	return last, nil
 }

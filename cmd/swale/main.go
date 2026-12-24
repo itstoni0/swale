@@ -21,6 +21,7 @@ import (
 	"github.com/itstoni0/swale/internal/managed"
 	"github.com/itstoni0/swale/internal/report"
 	"github.com/itstoni0/swale/internal/scan"
+	"github.com/itstoni0/swale/internal/watch"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -59,12 +60,14 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 
 // discover runs one scan into the store at path.
 // discover returns the scan summary also when a source fails.
+// discover appends one entry to the scan log, so that a reader knows the time of the last scan.
 func (w workspace) discover(ctx context.Context, path string) (any, error) {
-	summary, err := w.scan(ctx, path, time.Time{})
+	when := time.Now()
+	summary, err := w.scan(ctx, path, when)
 	if summary.Source == "" {
 		return nil, err
 	}
-	return summary, err
+	return summary, errors.Join(err, watch.Append(filepath.Join(w.dir, watch.LogFile), watch.NewEntry(when, summary, err)))
 }
 
 // scan runs one scan into the store at path at the time when.
@@ -138,15 +141,19 @@ func (w workspace) server() *mcp.Server {
 	}
 	w.addLedgerTools(server)
 	w.addQueryTools(server)
+	w.addCheckTool(server)
 	return server
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|ledger|mcp} [-provider aws|gcp] [-project id] [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
+		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|check|ledger|mcp} [-provider aws|gcp] [-project id] [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
 	}
 	op := args[0]
 	if op == "ledger" {
 		return runLedger(ctx, args[1:], out)
+	}
+	if op == "check" {
+		return runCheck(ctx, args[1:], out)
 	}
 	if queryOps[op] {
 		return runQuery(ctx, op, args[1:], out)

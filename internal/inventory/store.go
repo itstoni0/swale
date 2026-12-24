@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -303,6 +304,28 @@ func Current(ctx context.Context, st Store) ([]Record, error) {
 	slices.SortFunc(out, func(a, b Record) int {
 		return strings.Compare(a.ID, b.ID)
 	})
+	return out, nil
+}
+
+// Removed returns the latest version of each resource in st whose latest version is a removal.
+// The result is ordered by resource ID.
+func Removed(ctx context.Context, st Store) ([]Record, error) {
+	all, err := st.Since(ctx, time.Time{})
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]Record{}
+	for _, rec := range all {
+		if rec.Version.Number > latest[rec.ID].Version.Number {
+			latest[rec.ID] = rec
+		}
+	}
+	out := make([]Record, 0)
+	for _, id := range slices.Sorted(maps.Keys(latest)) {
+		if latest[id].Removed {
+			out = append(out, latest[id])
+		}
+	}
 	return out, nil
 }
 
