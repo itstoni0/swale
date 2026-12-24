@@ -142,11 +142,12 @@ func (w workspace) server() *mcp.Server {
 	w.addLedgerTools(server)
 	w.addQueryTools(server)
 	w.addCheckTool(server)
+	w.addContextTool(server)
 	return server
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|check|ledger|mcp} [-provider aws|gcp] [-project id] [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
+		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|check|context|ledger|mcp} [-provider aws|gcp] [-project id] [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
 	}
 	op := args[0]
 	if op == "ledger" {
@@ -154,6 +155,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if op == "check" {
 		return runCheck(ctx, args[1:], out)
+	}
+	if op == "context" {
+		return runContext(ctx, args[1:], out)
 	}
 	if queryOps[op] {
 		return runQuery(ctx, op, args[1:], out)

@@ -115,7 +115,7 @@ func TestMCPTools(t *testing.T) {
 	}
 	defer client.Close()
 	list, err := client.ListTools(ctx, nil)
-	if err != nil || len(list.Tools) != 12 {
+	if err != nil || len(list.Tools) != 13 {
 		t.Fatalf("%v %v", list, err)
 	}
 	for _, name := range []string{"report", "generate"} {
