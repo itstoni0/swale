@@ -28,6 +28,9 @@ import (
 const (
 	HostResourceManager = "cloudresourcemanager.googleapis.com"
 	HostServiceUsage    = "serviceusage.googleapis.com"
+	HostFirebase        = "firebase.googleapis.com"
+	HostAPIKeys         = "apikeys.googleapis.com"
+	HostIAM             = "iam.googleapis.com"
 )
 
 const (
@@ -43,7 +46,7 @@ var (
 	ErrNotReadOnly  = errors.New("call is not in the read-only list")
 	ErrProject      = errors.New("project ID is not valid")
 	ErrToken        = errors.New("no access token")
-	ErrAPIDisabled  = errors.New("the API is not enabled")
+	ErrAPIDisabled  = errors.New("the API is not enabled, or a user credential has no quota project in " + QuotaEnv)
 	ErrBadAnswer    = errors.New("the API answer is not valid")
 	ErrAnswerSize   = errors.New("the API answer is too large")
 	ErrRepeatedPage = errors.New("the API repeated a page")
@@ -65,6 +68,14 @@ type rule struct {
 var allowed = []rule{
 	{method: http.MethodGet, host: HostResourceManager, path: "/v3/projects/{project}"},
 	{method: http.MethodGet, host: HostServiceUsage, path: "/v1/projects/{project}/services", query: []string{"filter", "pageSize", "pageToken"}},
+	{method: http.MethodPost, host: HostResourceManager, path: "/v3/projects/{project}:getIamPolicy"},
+	{method: http.MethodGet, host: HostFirebase, path: "/v1beta1/projects/{project}"},
+	{method: http.MethodGet, host: HostFirebase, path: "/v1beta1/projects/{project}/androidApps", query: []string{"pageSize", "pageToken"}},
+	{method: http.MethodGet, host: HostFirebase, path: "/v1beta1/projects/{project}/iosApps", query: []string{"pageSize", "pageToken"}},
+	{method: http.MethodGet, host: HostAPIKeys, path: "/v2/projects/{project}/locations/global/keys", query: []string{"pageSize", "pageToken"}},
+	{method: http.MethodGet, host: HostIAM, path: "/v1/projects/{project}/serviceAccounts", query: []string{"pageSize", "pageToken"}},
+	{method: http.MethodGet, host: HostIAM, path: "/v1/projects/{project}/serviceAccounts/{id}/keys", query: []string{"keyTypes"}},
+	{method: http.MethodGet, host: HostIAM, path: "/v1/projects/{project}/roles", query: []string{"pageToken", "view"}},
 }
 
 var (
@@ -102,6 +113,7 @@ type Session struct {
 	project string
 	quota   string
 	token   oauth2.TokenSource
+	iam     oauth2.TokenSource
 	base    http.RoundTripper
 	rules   []rule
 	client  *http.Client
@@ -117,11 +129,11 @@ func Open(ctx context.Context, settings Settings) (*Session, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	token, quota, err := credentials(ctx, base)
+	token, iam, quota, err := credentials(ctx, base)
 	if err != nil {
 		return nil, fmt.Errorf("open google cloud session: %w", err)
 	}
-	s := &Session{project: settings.Project, quota: quota, token: token, base: base, rules: allowed}
+	s := &Session{project: settings.Project, quota: quota, token: token, iam: iam, base: base, rules: allowed}
 	s.client = httpClient(guard{s})
 	return s, nil
 }
@@ -232,6 +244,7 @@ func decode(raw json.RawMessage, out any) bool {
 
 // guard checks each request that the HTTP client sends.
 // guard adds the access token only after the check.
+// Only a call to the IAM API gets the token with the IAM scope.
 type guard struct{ s *Session }
 
 // RoundTrip refuses a request that is not in the allowed list.
@@ -239,7 +252,11 @@ func (g guard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !g.s.allows(req) {
 		return nil, ErrNotReadOnly
 	}
-	token, err := g.s.token.Token()
+	source := g.s.token
+	if req.URL.Host == HostIAM {
+		source = g.s.iam
+	}
+	token, err := source.Token()
 	if err != nil {
 		return nil, tokenError(err)
 	}
@@ -340,6 +357,7 @@ func (e *APIError) Error() string {
 }
 
 // Unwrap returns ErrAPIDisabled when the API is not enabled.
+// Google gives the same reason when a user credential has no quota project.
 func (e *APIError) Unwrap() error {
 	if e.Reason == "SERVICE_DISABLED" {
 		return ErrAPIDisabled

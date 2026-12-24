@@ -21,35 +21,47 @@ const (
 	// QuotaEnv is the environment variable that holds the quota project.
 	QuotaEnv = "GOOGLE_CLOUD_QUOTA_PROJECT"
 
-	// scope is the read-only OAuth scope of the access token.
+	// scope is the read-only OAuth scope of the access token for each API other than IAM.
 	scope = "https://www.googleapis.com/auth/cloud-platform.read-only"
+
+	// iamScope is the OAuth scope of the access token for the IAM API.
+	// The IAM API has no read-only scope.
+	// Its reference names only this scope and the broader cloud-platform scope.
+	// The list of allowed calls thus stays the guard against a write.
+	iamScope = "https://www.googleapis.com/auth/iam"
 )
 
-// credentials returns the token source and the quota project.
+// credentials returns the token source, the token source for the IAM API, and the quota project.
 // The token comes from TokenEnv, or else from Application Default Credentials.
+// A token from TokenEnv keeps its own scopes and goes to each API.
 // The quota project comes from QuotaEnv, or else from the credential file.
 // The calls that get a token use base and not the guard, because they go to a token server.
-func credentials(ctx context.Context, base http.RoundTripper) (oauth2.TokenSource, string, error) {
-	quota := strings.TrimSpace(os.Getenv(QuotaEnv))
-	var source oauth2.TokenSource
-	if token := strings.TrimSpace(os.Getenv(TokenEnv)); token != "" {
-		source = oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token})
+func credentials(ctx context.Context, base http.RoundTripper) (token, iam oauth2.TokenSource, quota string, err error) {
+	quota = strings.TrimSpace(os.Getenv(QuotaEnv))
+	if text := strings.TrimSpace(os.Getenv(TokenEnv)); text != "" {
+		token = oauth2.StaticTokenSource(&oauth2.Token{AccessToken: text})
+		iam = token
 	} else {
-		found, err := google.FindDefaultCredentials(context.WithValue(ctx, oauth2.HTTPClient, httpClient(base)), scope)
-		if err != nil {
-			return nil, "", fmt.Errorf("%w: set %s or configure Application Default Credentials: %w", ErrToken, TokenEnv, err)
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, httpClient(base))
+		found, err := google.FindDefaultCredentials(ctx, scope)
+		var foundIAM *google.Credentials
+		if err == nil {
+			foundIAM, err = google.FindDefaultCredentials(ctx, iamScope)
 		}
-		source = found.TokenSource
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("%w: set %s or configure Application Default Credentials: %w", ErrToken, TokenEnv, err)
+		}
+		token, iam = found.TokenSource, foundIAM.TokenSource
 		if quota == "" {
 			quota = fileQuota(found.JSON)
 		}
 	}
 	if quota != "" {
 		if err := CheckProject(quota); err != nil {
-			return nil, "", fmt.Errorf("quota project: %w", err)
+			return nil, nil, "", fmt.Errorf("quota project: %w", err)
 		}
 	}
-	return source, quota, nil
+	return token, iam, quota, nil
 }
 
 // fileQuota returns the quota project of a credential file.

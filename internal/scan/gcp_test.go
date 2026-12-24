@@ -21,7 +21,7 @@ func gcpService(project, name string) inventory.Resource {
 
 // gcpRequest returns a scan of project with the real type lists of the source and a fixed reader.
 func gcpRequest(st inventory.Store, project string, when time.Time, read scan.Discoverer) scan.Request {
-	sources := scan.GCPSources(nil)
+	sources := scan.GCPSources(nil)[:1]
 	sources[0].Read = read
 	req := request(st, when, sources...)
 	req.Scope = scan.Scope{Account: project}
