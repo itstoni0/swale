@@ -79,32 +79,27 @@ Give the plan account only roles that read.
 The attribute `access` separates the two identities.
 Only the workflow that you pinned, on a push to the default branch, gets the value `apply`.
 
-```hcl
-resource "google_iam_workload_identity_pool_provider" "infra" {
-  project                            = var.project_id
-  workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
-  workload_identity_pool_provider_id = "infra"
+```sh
+project=example-project
+workflow=itstoni0/swale/.github/workflows/terraform.yml@SWALE_COMMIT
 
-  # Use the number of the repository, because a different person can take a name again.
-  attribute_condition = "assertion.repository_id == '123456789'"
-  attribute_mapping = {
-    "google.subject"   = "assertion.sub"
-    "attribute.access" = "assertion.event_name == 'push' && assertion.ref == 'refs/heads/main' && assertion.job_workflow_ref == 'itstoni0/swale/.github/workflows/terraform.yml@SWALE_COMMIT' ? 'apply' : 'plan'"
-  }
+gcloud iam workload-identity-pools create github --project "$project" --location global
 
-  oidc {
-    issuer_uri = "https://token.actions.githubusercontent.com"
-  }
-}
+# Use the number of the repository, because a different person can take a name again.
+gcloud iam workload-identity-pools providers create-oidc infra \
+  --project "$project" --location global --workload-identity-pool github \
+  --issuer-uri https://token.actions.githubusercontent.com \
+  --attribute-condition "assertion.repository_id == '123456789'" \
+  --attribute-mapping "google.subject=assertion.sub,attribute.access=assertion.event_name == 'push' && assertion.ref == 'refs/heads/main' && assertion.job_workflow_ref == '$workflow' ? 'apply' : 'plan'"
 
-resource "google_service_account_iam_member" "apply" {
-  service_account_id = google_service_account.terraform_apply.name
-  role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.access/apply"
-}
+pool=$(gcloud iam workload-identity-pools describe github --project "$project" --location global --format 'value(name)')
+for access in plan apply; do
+  gcloud iam service-accounts add-iam-policy-binding "terraform-$access@$project.iam.gserviceaccount.com" \
+    --project "$project" --role roles/iam.workloadIdentityUser \
+    --member "principalSet://iam.googleapis.com/$pool/attribute.access/$access"
+done
 ```
 
-Write the same resource for the plan account with the value `plan`.
 When you change the pinned commit in the workflow, change it here first.
 
 ## Limits
