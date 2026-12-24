@@ -205,8 +205,8 @@ swale check -plan plan.json -intent swale.json -expect "$REVIEWED_HASH"
 `swale check` uses the last scan in that log that completed without an error.
 A store from an earlier release can have no scan log.
 Run `swale discover` one time to make it.
-The scan log does not record the account or the Region.
-When one store holds more than one Region, the age is the age of the last scan of one of them.
+The scan log does not record the account, the project, or the Region.
+When one store holds more than one of them, the age is the age of the last scan of one of them.
 
 ## Limits
 
