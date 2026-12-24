@@ -1,4 +1,4 @@
-// Command swale discovers AWS resources and prepares local import units.
+// Command swale discovers cloud resources and prepares local import units.
 package main
 
 import (
@@ -25,13 +25,14 @@ import (
 )
 
 // workspace is the output directory, the Terragrunt repository, and the state profile of one command.
+// provider is the cloud of a scan, and project is the Google Cloud project of a scan.
 // stateProfile is the AWS profile that reads remote state. It is empty when the user gives no -state-profile.
-type workspace struct{ dir, repo, stateProfile string }
+type workspace struct{ dir, repo, stateProfile, provider, project string }
 
 // storeDir is the inventory store directory under the output directory.
 const storeDir = "inventory"
 
-var sources = scan.DefaultSources
+var sources = scan.AWSSources
 var callerOf = func(ctx context.Context, session *awsread.Session) (awsread.Caller, error) {
 	return session.Caller(ctx)
 }
@@ -72,11 +73,7 @@ func (w workspace) discover(ctx context.Context, path string) (any, error) {
 func (w workspace) scan(ctx context.Context, path string, when time.Time) (scan.Summary, error) {
 	scanLock.Lock()
 	defer scanLock.Unlock()
-	session, err := awsread.Open(ctx, awsread.Settings{})
-	if err != nil {
-		return scan.Summary{}, err
-	}
-	caller, err := callerOf(ctx, session)
+	from, scope, err := w.target(ctx)
 	if err != nil {
 		return scan.Summary{}, err
 	}
@@ -85,11 +82,10 @@ func (w workspace) scan(ctx context.Context, path string, when time.Time) (scan.
 		return scan.Summary{}, err
 	}
 	return scan.Run(ctx, scan.Request{
-		Session: session,
 		Store:   store,
-		Sources: sources(),
+		Sources: from,
 		Mark:    w.mark,
-		Scope:   scan.Scope{Account: caller.AccountID, Region: caller.Region},
+		Scope:   scope,
 		Time:    when,
 	})
 }
@@ -146,7 +142,7 @@ func (w workspace) server() *mcp.Server {
 }
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|ledger|mcp} [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
+		return errors.New("usage: swale {discover|report|generate|watch|list|show|history|blame|changes|ledger|mcp} [-provider aws|gcp] [-project id] [-dir output] [-repo repository] [-state-profile profile] [-interval duration] [-refresh duration]")
 	}
 	op := args[0]
 	if op == "ledger" {
@@ -166,6 +162,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if op == "discover" || op == "watch" || op == "mcp" {
 		fs.StringVar(&w.repo, "repo", ".", "Terragrunt repository")
 		fs.StringVar(&w.stateProfile, "state-profile", "", "AWS `profile` that reads remote Terraform state; only the state-read commands show -json and state pull get it")
+		w.providerFlags(fs)
 	}
 	interval := intervalFlag(fs, op)
 	if err := fs.Parse(args[1:]); err != nil {
@@ -175,6 +172,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("unexpected positional argument")
 	}
 	if err := managed.CheckProfile(w.stateProfile); err != nil {
+		return err
+	}
+	if err := w.checkProvider(); err != nil {
 		return err
 	}
 	switch op {

@@ -30,7 +30,11 @@ var (
 	ErrConvert      = errors.New("value does not convert")
 	ErrResource     = errors.New("resource is not valid")
 	ErrNoARN        = errors.New("resource ARN is empty")
+	ErrNoMapping    = errors.New("no catalog entry for the resource type")
 )
+
+// reasonNoEntry is the reason for a resource whose type is not in the catalog.
+const reasonNoEntry = "catalog has no entry"
 
 // Report is the result of one generation.
 type Report struct {
@@ -61,7 +65,9 @@ type planned struct {
 // Write returns ErrExists when a target file is already present.
 // The error text contains that path.
 // Write returns ErrConvert when a value does not convert.
-// Write does not write a file when it returns an error.
+// Write does not write a file when it returns one of these errors.
+// Write returns ErrNoMapping when inv has an unmanaged Google Cloud resource whose type has no catalog entry.
+// In that case Write also writes the units of the other resources and returns the report.
 func Write(dir string, inv inventory.Inventory, mapping catalog.Mapping) (Report, error) {
 	if strings.TrimSpace(dir) == "" {
 		return Report{}, fmt.Errorf("generate units: %w", ErrEmptyDir)
@@ -91,7 +97,23 @@ func Write(dir string, inv inventory.Inventory, mapping catalog.Mapping) (Report
 	if err := writeFiles(dir, files); err != nil {
 		return Report{}, err
 	}
-	return report, nil
+	return report, unmappedTypes(report.Skipped)
+}
+
+// unmappedTypes returns ErrNoMapping with each Google Cloud type that has no catalog entry.
+// An AWS type without a catalog entry is only in the report.
+func unmappedTypes(skipped []Item) error {
+	var types []string
+	for _, item := range skipped {
+		if item.Reason == reasonNoEntry && strings.HasPrefix(item.Type, "google_") {
+			types = append(types, item.Type)
+		}
+	}
+	if len(types) == 0 {
+		return nil
+	}
+	// The items are in type order.
+	return fmt.Errorf("generate units: %w: %s: Swale wrote only the units of the other resources", ErrNoMapping, strings.Join(slices.Compact(types), ", "))
 }
 
 func selectResources(inv inventory.Inventory, mapping catalog.Mapping) ([]inventory.Resource, []Item, error) {
@@ -114,7 +136,7 @@ func selectResources(inv inventory.Inventory, mapping catalog.Mapping) ([]invent
 		}
 		entry, ok := mapping.Lookup(res.Type)
 		if !ok {
-			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: "catalog has no entry"})
+			skipped = append(skipped, Item{Type: res.Type, ID: res.ID, Reason: reasonNoEntry})
 			continue
 		}
 		if entry.Address == "" {

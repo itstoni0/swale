@@ -152,19 +152,19 @@ func TestWatchScansAtEachInterval(t *testing.T) {
 	var mu sync.Mutex
 	scans := 0
 	// The scans find two subnets, then one subnet, then the source fails, then one subnet.
-	sources = func() []scan.Source {
-		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(ctx context.Context, s *awsread.Session) ([]inventory.Resource, error) {
+	sources = func(*awsread.Session) []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(ctx context.Context) ([]inventory.Resource, error) {
 			mu.Lock()
 			scans++
 			n := scans
 			mu.Unlock()
 			switch n {
 			case 1:
-				return subnets("subnet-1", "subnet-2")()[0].Read(ctx, s)
+				return subnets("subnet-1", "subnet-2")(nil)[0].Read(ctx)
 			case 3:
 				return nil, failure
 			}
-			return subnets("subnet-1")()[0].Read(ctx, s)
+			return subnets("subnet-1")(nil)[0].Read(ctx)
 		}}}
 	}
 	out := &syncBuffer{}
@@ -283,8 +283,8 @@ func TestScanHoldsTheScanLock(t *testing.T) {
 	repo, dir := t.TempDir(), t.TempDir()
 	fakeScan(t, repo)
 	held := false
-	sources = func() []scan.Source {
-		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+	sources = func(*awsread.Session) []scan.Source {
+		return []scan.Source{{Name: "network", Types: []string{"aws_subnet"}, Read: func(context.Context) ([]inventory.Resource, error) {
 			if scanLock.TryLock() {
 				scanLock.Unlock()
 				return nil, nil

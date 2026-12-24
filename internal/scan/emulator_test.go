@@ -64,9 +64,8 @@ func TestEmulatorScansInventory(t *testing.T) {
 		t.Fatalf("Open store: unexpected error: %v", err)
 	}
 	req := scan.Request{
-		Session: session,
 		Store:   store,
-		Sources: scan.DefaultSources(),
+		Sources: scan.AWSSources(session),
 		Mark:    func(_ context.Context, inv inventory.Inventory) (inventory.Inventory, error) { return inv, nil },
 		Scope:   scan.Scope{Account: caller.AccountID, Region: caller.Region},
 	}

@@ -1,9 +1,10 @@
-// Package scan reads the supported AWS resources and writes them to the inventory store.
-// One scan runs each source through a read-only session.
+// Package scan reads the supported cloud resources and writes them to the inventory store.
+// A scan does not know the cloud of a source.
+// AWSSources and GCPSources bind each source to the read-only session of its cloud.
 // One scan marks the managed status of each resource once.
 // One scan records a removal for each stored resource that discovery no longer finds.
 // A global resource, such as an IAM role, has the account scope and no Region.
-// A scan makes no AWS write call.
+// A scan makes no write call to a cloud.
 package scan
 
 import (
@@ -16,10 +17,12 @@ import (
 	"github.com/itstoni0/swale/internal/awsread"
 	"github.com/itstoni0/swale/internal/discover/alb"
 	"github.com/itstoni0/swale/internal/discover/ecs"
+	"github.com/itstoni0/swale/internal/discover/gcp"
 	"github.com/itstoni0/swale/internal/discover/iam"
 	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/rds"
 	"github.com/itstoni0/swale/internal/discover/s3"
+	"github.com/itstoni0/swale/internal/gcpread"
 	"github.com/itstoni0/swale/internal/inventory"
 )
 
@@ -40,7 +43,6 @@ const (
 // These errors tell why Run refused the call.
 var (
 	ErrNilContext     = errors.New("context is nil")
-	ErrNilSession     = errors.New("session is nil")
 	ErrNilStore       = errors.New("store is nil")
 	ErrNilMarker      = errors.New("marker is nil")
 	ErrNilDiscoverer  = errors.New("discoverer is nil")
@@ -52,8 +54,9 @@ var (
 	ErrGlobalNotOwned = errors.New("source marks a resource type global that it does not own")
 )
 
-// Discoverer reads resources through the read-only session.
-type Discoverer func(context.Context, *awsread.Session) ([]inventory.Resource, error)
+// Discoverer reads the resources of one source.
+// Bind and AsDiscoverer make a Discoverer that holds the read-only session of its cloud.
+type Discoverer func(context.Context) ([]inventory.Resource, error)
 
 // Source is one discoverer and the resource types that it owns.
 // A scan records a removal only for a type that a source owns.
@@ -73,7 +76,10 @@ type Source struct {
 // A Marker returns a new inventory and leaves its input unchanged.
 type Marker func(context.Context, inventory.Inventory) (inventory.Inventory, error)
 
-// Scope is the AWS account and the Region that one scan reads.
+// Scope is the account and the Region that one scan reads.
+// For AWS, Account is the account ID.
+// For Google Cloud, Account is the project ID and Region is empty.
+// Region can be empty only when each source type is global.
 // A scan records a removal only for a stored resource in this scope.
 // A resource of a global type is in the scope when it is in the account.
 type Scope struct {
@@ -84,7 +90,6 @@ type Scope struct {
 // Request is the input of one scan.
 // A zero Time makes Run use the current time in UTC for each write.
 type Request struct {
-	Session *awsread.Session
 	Store   inventory.Store
 	Sources []Source
 	Mark    Marker
@@ -109,9 +114,16 @@ type Summary struct {
 	Failed    []string       `json:"failed"`
 }
 
-// AsDiscoverer adapts a discovery function that returns an inventory.
-func AsDiscoverer(discover func(context.Context, *awsread.Session) (inventory.Inventory, error)) Discoverer {
-	return func(ctx context.Context, session *awsread.Session) ([]inventory.Resource, error) {
+// Bind gives session to a discovery function that returns a resource list.
+func Bind[S any](session S, discover func(context.Context, S) ([]inventory.Resource, error)) Discoverer {
+	return func(ctx context.Context) ([]inventory.Resource, error) {
+		return discover(ctx, session)
+	}
+}
+
+// AsDiscoverer gives session to a discovery function that returns an inventory.
+func AsDiscoverer[S any](session S, discover func(context.Context, S) (inventory.Inventory, error)) Discoverer {
+	return func(ctx context.Context) ([]inventory.Resource, error) {
 		if discover == nil {
 			return nil, ErrNilDiscoverer
 		}
@@ -123,19 +135,29 @@ func AsDiscoverer(discover func(context.Context, *awsread.Session) (inventory.In
 	}
 }
 
-// DefaultSources returns the sources that each scan runs.
+// AWSSources returns the sources that each scan of an AWS account runs.
 // Add one entry to this list to register a source.
-func DefaultSources() []Source {
+func AWSSources(session *awsread.Session) []Source {
 	return []Source{
-		{Name: "network", Read: AsDiscoverer(network.Discover), Types: []string{
+		{Name: "network", Read: AsDiscoverer(session, network.Discover), Types: []string{
 			network.TypeVPC, network.TypeSubnet, network.TypeRouteTable,
 			network.TypeInternetGateway, network.TypeNATGateway, network.TypeSecurityGroup,
 		}},
-		{Name: "s3", Read: AsDiscoverer(s3.Discover), Types: []string{s3.TypeBucket, s3.TypeAccountPublicAccessBlock}, Global: []string{s3.TypeAccountPublicAccessBlock}},
-		{Name: "iam", Read: AsDiscoverer(iam.Discover), Types: []string{iam.TypeRole}, Global: []string{iam.TypeRole}},
-		{Name: "ecs", Read: ecs.Discover, Types: []string{ecs.TypeCluster, ecs.TypeService, ecs.TypeTaskDefinition}},
-		{Name: "alb", Read: alb.Discover, Types: []string{alb.TypeLoadBalancer, alb.TypeListener, alb.TypeTargetGroup}},
-		{Name: "rds", Read: rds.Discover, Types: []string{rds.TypeDBInstance, rds.TypeDBSubnetGroup}},
+		{Name: "s3", Read: AsDiscoverer(session, s3.Discover), Types: []string{s3.TypeBucket, s3.TypeAccountPublicAccessBlock}, Global: []string{s3.TypeAccountPublicAccessBlock}},
+		{Name: "iam", Read: AsDiscoverer(session, iam.Discover), Types: []string{iam.TypeRole}, Global: []string{iam.TypeRole}},
+		{Name: "ecs", Read: Bind(session, ecs.Discover), Types: []string{ecs.TypeCluster, ecs.TypeService, ecs.TypeTaskDefinition}},
+		{Name: "alb", Read: Bind(session, alb.Discover), Types: []string{alb.TypeLoadBalancer, alb.TypeListener, alb.TypeTargetGroup}},
+		{Name: "rds", Read: Bind(session, rds.Discover), Types: []string{rds.TypeDBInstance, rds.TypeDBSubnetGroup}},
+	}
+}
+
+// GCPSources returns the sources that each scan of a Google Cloud project runs.
+// Add one entry to this list to register a source.
+// Each type is global, because the scan scope of Google Cloud is the project.
+func GCPSources(session *gcpread.Session) []Source {
+	project := []string{gcp.TypeProject, gcp.TypeService}
+	return []Source{
+		{Name: "project", Read: Bind(session, gcp.Discover), Types: project, Global: project},
 	}
 }
 
@@ -260,7 +282,7 @@ func read(ctx context.Context, req Request, global map[string]bool, summary *Sum
 		if ctx.Err() != nil {
 			break
 		}
-		resources, err := src.Read(ctx, req.Session)
+		resources, err := src.Read(ctx)
 		if err == nil {
 			err = owned(src, resources, req.Scope, global)
 		}
@@ -315,13 +337,11 @@ func ready(ctx context.Context, req Request) error {
 		return err
 	}
 	switch {
-	case req.Session == nil:
-		return ErrNilSession
 	case req.Store == nil:
 		return ErrNilStore
 	case req.Mark == nil:
 		return ErrNilMarker
-	case req.Scope.Account == "" || req.Scope.Region == "":
+	case req.Scope.Account == "":
 		return ErrEmptyScope
 	}
 	types := map[string]bool{}
@@ -337,6 +357,9 @@ func ready(ctx context.Context, req Request) error {
 				return fmt.Errorf("source %d %q: %w: %s", i+1, src.Name, ErrDuplicateType, typ)
 			}
 			types[typ] = true
+			if req.Scope.Region == "" && !slices.Contains(src.Global, typ) {
+				return fmt.Errorf("source %d %q: %w: %s is not global", i+1, src.Name, ErrEmptyScope, typ)
+			}
 		}
 		for _, typ := range src.Global {
 			if !slices.Contains(src.Types, typ) {

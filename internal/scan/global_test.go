@@ -179,9 +179,9 @@ func TestRunRejectsGlobalTypeThatTheSourceDoesNotOwn(t *testing.T) {
 	}
 }
 
-func TestDefaultSourcesMarkGlobalTypes(t *testing.T) {
+func TestAWSSourcesMarkGlobalTypes(t *testing.T) {
 	var global []string
-	for _, src := range scan.DefaultSources() {
+	for _, src := range scan.AWSSources(nil) {
 		for _, typ := range src.Global {
 			if !slices.Contains(src.Types, typ) {
 				t.Fatalf("source %s marks %s global but does not own it", src.Name, typ)

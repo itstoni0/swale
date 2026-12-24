@@ -15,7 +15,7 @@ import (
 // The test thus uses the real Types and Global lists of the source.
 func s3Source(t *testing.T, resources ...inventory.Resource) scan.Source {
 	t.Helper()
-	for _, src := range scan.DefaultSources() {
+	for _, src := range scan.AWSSources(nil) {
 		if src.Name == "s3" {
 			src.Read = fixed(resources...)
 			return src

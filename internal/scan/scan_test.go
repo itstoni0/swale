@@ -29,13 +29,13 @@ func res(typ, id string) inventory.Resource {
 }
 
 func fixed(resources ...inventory.Resource) scan.Discoverer {
-	return func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+	return func(context.Context) ([]inventory.Resource, error) {
 		return resources, nil
 	}
 }
 
 func failing(err error) scan.Discoverer {
-	return func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+	return func(context.Context) ([]inventory.Resource, error) {
 		return nil, err
 	}
 }
@@ -60,7 +60,7 @@ func openStore(t *testing.T) *inventory.FileStore {
 }
 
 func request(st inventory.Store, when time.Time, sources ...scan.Source) scan.Request {
-	return scan.Request{Session: &awsread.Session{}, Store: st, Sources: sources, Mark: markAll, Scope: scope, Time: when}
+	return scan.Request{Store: st, Sources: sources, Mark: markAll, Scope: scope, Time: when}
 }
 
 func netSource(resources ...inventory.Resource) scan.Source {
@@ -262,7 +262,6 @@ func TestRunRejectsBadRequest(t *testing.T) {
 	}{
 		{"nil context", nil, func(*scan.Request) {}, scan.ErrNilContext},
 		{"done context", cancelled, func(*scan.Request) {}, context.Canceled},
-		{"session", context.Background(), func(r *scan.Request) { r.Session = nil }, scan.ErrNilSession},
 		{"store", context.Background(), func(r *scan.Request) { r.Store = nil }, scan.ErrNilStore},
 		{"marker", context.Background(), func(r *scan.Request) { r.Mark = nil }, scan.ErrNilMarker},
 		{"account", context.Background(), func(r *scan.Request) { r.Scope.Account = "" }, scan.ErrEmptyScope},
@@ -364,7 +363,7 @@ func TestCancelStopsTheScan(t *testing.T) {
 		st := openStore(t)
 		ctx, cancel := context.WithCancel(context.Background())
 		calls := 0
-		cancelling := scan.Source{Name: "network", Types: []string{"aws_vpc"}, Read: func(context.Context, *awsread.Session) ([]inventory.Resource, error) {
+		cancelling := scan.Source{Name: "network", Types: []string{"aws_vpc"}, Read: func(context.Context) ([]inventory.Resource, error) {
 			calls++
 			cancel()
 			return []inventory.Resource{res("aws_vpc", "vpc-1")}, nil
@@ -404,26 +403,26 @@ func TestCancelStopsTheScan(t *testing.T) {
 }
 
 func TestAsDiscoverer(t *testing.T) {
-	if _, err := scan.AsDiscoverer(nil)(context.Background(), nil); !errors.Is(err, scan.ErrNilDiscoverer) {
+	if _, err := scan.AsDiscoverer[*awsread.Session](nil, nil)(context.Background()); !errors.Is(err, scan.ErrNilDiscoverer) {
 		t.Fatalf("nil discoverer error = %v", err)
 	}
-	_, err := scan.AsDiscoverer(func(context.Context, *awsread.Session) (inventory.Inventory, error) {
+	_, err := scan.AsDiscoverer(nil, func(context.Context, *awsread.Session) (inventory.Inventory, error) {
 		return inventory.Inventory{}, boom
-	})(context.Background(), nil)
+	})(context.Background())
 	if !errors.Is(err, boom) {
 		t.Fatalf("error = %v", err)
 	}
-	got, err := scan.AsDiscoverer(func(context.Context, *awsread.Session) (inventory.Inventory, error) {
+	got, err := scan.AsDiscoverer(nil, func(context.Context, *awsread.Session) (inventory.Inventory, error) {
 		return inventory.Inventory{Resources: []inventory.Resource{res("aws_vpc", "vpc-1")}}, nil
-	})(context.Background(), nil)
+	})(context.Background())
 	if err != nil || len(got) != 1 {
 		t.Fatalf("got %v, %v", got, err)
 	}
 }
 
-func TestDefaultSourcesOwnEachTypeOnce(t *testing.T) {
+func TestAWSSourcesOwnEachTypeOnce(t *testing.T) {
 	seen := map[string]string{}
-	for _, src := range scan.DefaultSources() {
+	for _, src := range scan.AWSSources(nil) {
 		if src.Name == "" || src.Read == nil || len(src.Types) == 0 {
 			t.Fatalf("source = %+v", src)
 		}
