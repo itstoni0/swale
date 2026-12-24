@@ -31,6 +31,7 @@ const (
 	AreaECS     Area = "ecs"
 	AreaALB     Area = "alb"
 	AreaRDS     Area = "rds"
+	AreaGCP     Area = "gcp"
 )
 
 // Rule is one architecture standard.
@@ -90,6 +91,10 @@ var rules = []Rule{
 	{ID: "SWL-RDS-006", Area: AreaRDS, Severity: Medium},
 	{ID: "SWL-RDS-007", Area: AreaRDS, Severity: Low},
 	{ID: "SWL-RDS-008", Area: AreaRDS, Severity: High},
+	{ID: "SWL-GCP-001", Area: AreaGCP, Severity: High},
+	{ID: "SWL-GCP-002", Area: AreaGCP, Severity: Medium},
+	{ID: "SWL-GCP-003", Area: AreaGCP, Severity: High},
+	{ID: "SWL-GCP-004", Area: AreaGCP, Severity: High},
 }
 
 // All returns a copy of the rule catalog.
@@ -113,7 +118,7 @@ func Lookup(id string) (Rule, bool) {
 
 // Areas returns the area names in catalog order.
 func Areas() []Area {
-	return []Area{AreaNetwork, AreaS3, AreaIAM, AreaECS, AreaALB, AreaRDS}
+	return []Area{AreaNetwork, AreaS3, AreaIAM, AreaECS, AreaALB, AreaRDS, AreaGCP}
 }
 
 // Severities returns the severity values from highest to lowest.
@@ -137,6 +142,8 @@ func (a Area) Code() (string, bool) {
 		return "ALB", true
 	case AreaRDS:
 		return "RDS", true
+	case AreaGCP:
+		return "GCP", true
 	default:
 		return "", false
 	}

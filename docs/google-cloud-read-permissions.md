@@ -102,10 +102,10 @@ A user credential also keeps its own scopes.
 Thus the custom role is the limit that you must set.
 
 Some APIs, for example the Firebase Management API, refuse a user credential that has no quota project.
-The answer has the reason `SERVICE_DISABLED`, also when the API is enabled in the project.
-Set the environment variable `GOOGLE_CLOUD_QUOTA_PROJECT` to the ID of the project that you scan.
-Without this variable, Swale uses the quota project in the file of the Application Default Credentials.
-The identity must have the permission `serviceusage.services.use` on the quota project.
+The answer then has the reason `SERVICE_DISABLED`, also when the API is enabled in the project.
+Swale reads the quota project from the environment variable `GOOGLE_CLOUD_QUOTA_PROJECT`, or from the file of the Application Default Credentials.
+Set the variable to the ID of the project that you scan.
+The principal must also have the permission `serviceusage.services.use` on the quota project.
 
 Application Default Credentials can call a token server to get an access token.
 That call goes through the Google authentication library and not through the list above.
@@ -113,10 +113,6 @@ Each API call goes through the list.
 
 No output, error, or store file holds the token.
 A failed call gives only the HTTP status and the code words of the API, such as `PERMISSION_DENIED`.
-
-A user credential needs a quota project.
-Swale reads it from `GOOGLE_CLOUD_QUOTA_PROJECT`, or from the credential file.
-The principal then also needs `serviceusage.services.use` on the quota project.
 
 ## Data in the store
 
@@ -165,6 +161,16 @@ When Swale cannot read the state of a unit, the scan fails, writes nothing, and 
 
 ## Reports and generated units
 
-The standards have no rule for Google Cloud, so `swale report` gives no finding for these resources.
+`swale report` grades the API keys, the service account keys, and the members of the IAM policy.
+Refer to the [Google Cloud rules](../standards/gcp.md).
+The standards have no rule for the other types.
+
+A rule does not pass when Swale could not read its data.
+The report then holds a finding with `"result": "not-read"`, and the resource of the finding is the project or the resource without a usable value.
+A finding without the field `result` tells that the resource breaks the rule.
+The scan log records which types the last scan of the project read.
+A scan log from an earlier release does not record them, so each rule gives a not-read finding until the next scan.
+When a scan does not read a type, the report also grades the resources of that type from the earlier scan.
+
 The catalog has no entry for Google Cloud.
 When the store holds an unmanaged Google Cloud resource, `swale generate` writes the AWS units, names each type without an entry, and exits with status 1.

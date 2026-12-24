@@ -87,3 +87,46 @@ func TestGCPTypeMustBeGlobal(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// Read must name a type only when each of its resources is in the store.
+func TestReadNamesTheTypesOfACompleteRead(t *testing.T) {
+	bad := errors.New("no mark")
+	gone, kept := res("aws_vpc", "gone"), res("aws_vpc", "kept")
+	tests := []struct {
+		name  string
+		store faultStore
+		mark  scan.Marker
+		read  scan.Discoverer
+		want  []string
+	}{
+		{name: "complete", want: []string{"aws_s3_bucket", "aws_subnet", "aws_vpc"}},
+		{name: "source failed", read: failing(boom), want: []string{"aws_s3_bucket"}},
+		{name: "put failed", store: faultStore{put: boom}, want: []string{"aws_s3_bucket", "aws_subnet"}},
+		{name: "remove failed", store: faultStore{remove: boom}, want: []string{"aws_s3_bucket", "aws_subnet"}},
+		{name: "resource without an ID", read: fixed(kept, res("aws_vpc", "")), want: []string{"aws_s3_bucket", "aws_subnet"}},
+		{name: "mark failed", mark: func(context.Context, inventory.Inventory) (inventory.Inventory, error) {
+			return inventory.Inventory{}, bad
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openStore(t)
+			mustRun(t, request(st, firstTime, netSource(gone, kept), buckets()))
+			tc.store.FileStore = st
+			changed := kept
+			changed.Tags = map[string]string{"name": "new"}
+			net := netSource(changed)
+			if tc.read != nil {
+				net.Read = tc.read
+			}
+			req := request(&tc.store, firstTime.Add(time.Hour), net, buckets())
+			if tc.mark != nil {
+				req.Mark = tc.mark
+			}
+			summary, _ := scan.Run(t.Context(), req)
+			if !slices.Equal(summary.Read, tc.want) || summary.Scope != scope {
+				t.Fatalf("read = %v in %v, want %v", summary.Read, summary.Scope, tc.want)
+			}
+		})
+	}
+}

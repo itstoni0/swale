@@ -51,6 +51,9 @@ type Recorder func(Entry) error
 // Time is the start time of the scan in UTC.
 // Error is empty when the scan completed without an error.
 // Failed holds the names of the discoverers that failed.
+// Project is the Google Cloud project of the scan.
+// Read holds each resource type that the scan of the project read and wrote to the store without an error.
+// Project and Read are empty for a scan of an AWS account.
 type Entry struct {
 	Time      time.Time      `json:"time"`
 	Source    string         `json:"source,omitempty"`
@@ -61,6 +64,8 @@ type Entry struct {
 	Unchanged int            `json:"unchanged"`
 	Failed    []string       `json:"failed"`
 	Error     string         `json:"error,omitempty"`
+	Project   string         `json:"project,omitempty"`
+	Read      []string       `json:"read,omitempty"`
 }
 
 // NewEntry makes the entry of the scan that started at when.
@@ -79,6 +84,11 @@ func NewEntry(when time.Time, summary scan.Summary, err error) Entry {
 	maps.Copy(e.Counts, summary.Counts)
 	if err != nil {
 		e.Error = err.Error()
+	}
+	// Only the scope of a Google Cloud project has no Region.
+	if summary.Scope.Region == "" {
+		e.Project = summary.Scope.Account
+		e.Read = append([]string{}, summary.Read...)
 	}
 	return e
 }

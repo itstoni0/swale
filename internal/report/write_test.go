@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestReportFiles(t *testing.T) {
@@ -27,7 +28,7 @@ func TestReportGolden(t *testing.T) {
 	inv := inventory.Inventory{Resources: []inventory.Resource{{Type: "aws_db_instance", ID: "b", Attributes: map[string]string{"secret": "private-value"}}, {Type: "aws_db_instance", ID: "a"}}}
 	for i := 0; i < 2; i++ {
 		dir := t.TempDir()
-		if err := Write(dir, Grade(inv)); err != nil {
+		if err := Write(dir, Grade(inv, nil, time.Time{})); err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"report.json", "report.md"} {
@@ -57,7 +58,7 @@ func TestIncompleteEvidence(t *testing.T) {
 		{Type: "aws_iam_role", Attributes: map[string]string{"trust_policy": "{}"}},
 		{Type: "aws_iam_role", Attributes: map[string]string{"trust_policy": `{"Statement":{"Effect":"Allow"}}`}},
 	}
-	findings := Grade(inventory.Inventory{Resources: resources})
+	findings := Grade(inventory.Inventory{Resources: resources}, nil, time.Time{})
 	for _, rule := range []string{"SWL-NET-004", "SWL-ALB-003", "SWL-S3-002", "SWL-IAM-005"} {
 		if !slices.ContainsFunc(findings, func(f Finding) bool { return f.Rule == rule }) {
 			t.Error(rule)

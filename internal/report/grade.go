@@ -11,24 +11,33 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
+// Finding is one rule that a resource breaks, or one rule that could not read its data.
+// Result is empty when the resource breaks the rule.
+// Result is not-read when the rule could not read its data, and the rule then does not pass.
 type Finding struct {
 	Rule     string             `json:"rule"`
 	Severity standards.Severity `json:"severity"`
 	Resource string             `json:"resource"`
 	Reason   string             `json:"reason"`
+	Result   string             `json:"result,omitempty"`
 }
 
-func Grade(inv inventory.Inventory) []Finding {
+// Grade returns each finding for inv at the time now.
+// read holds the resource types that the last scan of each Google Cloud project read.
+// The AWS rules do not use read and now.
+func Grade(inv inventory.Inventory, read map[string][]string, now time.Time) []Finding {
 	out := []Finding{}
 	for _, r := range inv.Resources {
 		for _, rule := range standards.All() {
 			if fails(rule.ID, r, inv.Resources) {
-				out = append(out, Finding{rule.ID, rule.Severity, r.Type + "/" + r.ID, reasons[rule.ID]})
+				out = append(out, Finding{Rule: rule.ID, Severity: rule.Severity, Resource: r.Type + "/" + r.ID, Reason: reasons[rule.ID]})
 			}
 		}
 	}
+	out = append(out, gradeGoogle(inv, read, now)...)
 	ranks := standards.Severities()
 	slices.SortFunc(out, func(a, b Finding) int {
 		if n := slices.Index(ranks, a.Severity) - slices.Index(ranks, b.Severity); n != 0 {

@@ -2,18 +2,22 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/itstoni0/swale/internal/gcpread"
 	"github.com/itstoni0/swale/internal/gcpread/gcptest"
 	"github.com/itstoni0/swale/internal/inventory"
+	"github.com/itstoni0/swale/internal/report"
+	"github.com/itstoni0/swale/internal/watch"
 )
 
 func TestProviderFlags(t *testing.T) {
@@ -55,10 +59,14 @@ var mobileAnswers = map[string]string{
 func TestDiscoverGoogleCloud(t *testing.T) {
 	ctx, repo, dir := t.Context(), t.TempDir(), t.TempDir()
 	fakeTerragrunt(t, repo)
-	services, status := []string{"iam", "run"}, http.StatusOK
+	services, status, refused := []string{"iam", "run"}, http.StatusOK, ""
 	orig := gcpTransport
 	t.Cleanup(func() { gcpTransport = orig })
 	gcpTransport = gcptest.Transport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == refused {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		if answer, ok := mobileAnswers[r.Host+r.URL.Path]; ok {
 			fmt.Fprint(w, answer)
 			return
@@ -98,11 +106,36 @@ func TestDiscoverGoogleCloud(t *testing.T) {
 		t.Fatalf("third scan = %v, %s", err, out.String())
 	}
 
-	// No rule applies to a Google Cloud resource, and generate names each type that has no mapping.
-	out.Reset()
-	if err := run(ctx, []string{"report", "-dir", dir}, &out); err != nil || strings.TrimSpace(out.String()) != "[]" {
-		t.Fatalf("report = %v, %s", err, out.String())
+	// The report grades the project.
+	// The API key has no restriction, and the service account key has no date.
+	grade := func(want ...string) {
+		t.Helper()
+		out.Reset()
+		if err := run(ctx, []string{"report", "-dir", dir}, &out); err != nil {
+			t.Fatal(err)
+		}
+		var findings []report.Finding
+		if err := json.Unmarshal(out.Bytes(), &findings); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range findings {
+			got = append(got, strings.TrimSpace(f.Rule+" "+strings.Split(f.Resource, "/")[0]+" "+f.Result))
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("report = %q, want %q", got, want)
+		}
 	}
+	grade("SWL-GCP-001 google_apikeys_key", "SWL-GCP-002 google_service_account_key not-read")
+
+	// When the API refuses the API keys, the rule for the API keys tells it and keeps the old finding.
+	refused = gcpread.HostAPIKeys
+	if err := discover(); err == nil {
+		t.Fatal("a scan with a refused call passed")
+	}
+	grade("SWL-GCP-001 google_apikeys_key", "SWL-GCP-001 google_project not-read", "SWL-GCP-002 google_service_account_key not-read")
+
+	// Generate names each type that has no mapping.
 	if err := run(ctx, []string{"generate", "-dir", dir}, io.Discard); err == nil || !strings.Contains(err.Error(), "google_project, google_project_iam_custom_role, google_project_iam_member, google_project_service") {
 		t.Fatalf("generate = %v", err)
 	}
@@ -214,5 +247,48 @@ func TestPlainRootErrorDoesNotNameTheStateProfile(t *testing.T) {
 	_, err := workspace{repo: repo}.mark(t.Context(), inventory.Inventory{})
 	if err == nil || !strings.Contains(err.Error(), "no local state file exists") || strings.Contains(err.Error(), "-state-profile") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// A store with only AWS resources gives the same report bytes with each scan log that an AWS scan can leave.
+func TestReportOfAnAWSStoreDoesNotUseTheScanLog(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	store, err := inventory.Open(filepath.Join(dir, storeDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	vpc := inventory.Resource{Type: "aws_vpc", ID: "vpc-1", Account: "123456789012", Region: "eu-west-1", Managed: inventory.StatusUnknown}
+	if _, _, err := store.Put(ctx, inventory.Change{Resource: vpc, Author: "ada", Reason: "test", Source: inventory.SourcePoll}); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(dir, watch.LogFile)
+	var first string
+	for i, text := range []string{"", `{"time":"2026-12-01T10:00:00Z","failed":["s3"],"error":"scan: source s3"}` + "\n", "not JSON\n"} {
+		if i > 0 {
+			if err := os.WriteFile(log, []byte(text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := run(ctx, []string{"report", "-dir", dir}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "report.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = string(data)
+		}
+		if string(data) != first || !strings.Contains(first, "SWL-NET-001") || strings.Contains(first, "GCP") || strings.Contains(first, "result") {
+			t.Fatalf("report with the log %q = %s", text, data)
+		}
+	}
+
+	// Swale must not hide a log that it cannot read.
+	if err := errors.Join(os.Remove(log), os.Mkdir(log, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(ctx, []string{"report", "-dir", dir}, io.Discard); err == nil || !strings.Contains(err.Error(), "scan log") {
+		t.Fatalf("report with a log that is a directory = %v", err)
 	}
 }

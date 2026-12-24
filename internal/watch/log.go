@@ -80,3 +80,29 @@ func LastComplete(path string) (time.Time, error) {
 	}
 	return last, nil
 }
+
+// LastRead returns the resource types that the last scan of each Google Cloud project read.
+// The key is the project ID.
+// A project has an empty list when its last scan read no type.
+// LastRead returns an empty map when the log is absent or has no scan of a project.
+// A line that is not valid can hide the last scan of each project, so LastRead then clears the list of each project before it.
+func LastRead(path string) (map[string][]string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read the scan log: %w", err)
+	}
+	last := map[string][]string{}
+	for line := range bytes.Lines(data) {
+		var e Entry
+		if err := json.Unmarshal(line, &e); err != nil || e.Time.IsZero() {
+			for project := range last {
+				last[project] = nil
+			}
+			continue
+		}
+		if e.Project != "" {
+			last[e.Project] = e.Read
+		}
+	}
+	return last, nil
+}

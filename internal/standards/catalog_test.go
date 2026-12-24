@@ -10,6 +10,7 @@ import (
 
 	"github.com/itstoni0/swale/internal/discover/alb"
 	"github.com/itstoni0/swale/internal/discover/ecs"
+	"github.com/itstoni0/swale/internal/discover/gcp"
 	"github.com/itstoni0/swale/internal/discover/iam"
 	"github.com/itstoni0/swale/internal/discover/network"
 	"github.com/itstoni0/swale/internal/discover/rds"
@@ -45,6 +46,11 @@ var discoverFiles = map[string]string{
 
 	// The account public access block is an account setting that S3 discovery stores.
 	s3.TypeAccountPublicAccessBlock: "internal/discover/s3/discover.go",
+
+	gcp.TypeProject:           "internal/discover/gcp/discover.go",
+	gcp.TypeAPIKey:            "internal/discover/gcp/keys.go",
+	gcp.TypeServiceAccountKey: "internal/discover/gcp/iam.go",
+	gcp.TypeIAMMember:         "internal/discover/gcp/iam.go",
 }
 
 // linkRelations are the inventory link relations that discovery stores.
@@ -64,13 +70,15 @@ var resourceFields = map[string]struct{}{
 var wordLimit = map[string]int{
 	"Statement": 20,
 	"Reason":    25,
+	"Fix":       25,
 	"Pass":      25,
 	"Fail":      25,
 	"Skip":      25,
 	"Note":      25,
+	"Not read":  25,
 }
 
-// minRulesPerArea is the smallest rule count for an area.
+// minRulesPerArea is the smallest rule count for an AWS area.
 const minRulesPerArea = 5
 
 type docRule struct {
@@ -80,6 +88,7 @@ type docRule struct {
 	statement string
 	reason    string
 	source    string
+	fix       string
 	resources []docRes
 }
 
@@ -244,6 +253,33 @@ func TestParseRejectsBadText(t *testing.T) {
 	}
 }
 
+func TestParseGoogleCloudRule(t *testing.T) {
+	good := strings.NewReplacer(
+		"- Source: https://example.com/standards\n", "- Source: https://example.com/standards\n- Fix: Add a restriction.\n",
+		"- Fail: The key is absent.\n", "- Fail: The list is empty.\n- Not read: The key is absent.\n",
+		"aws_s3_bucket", gcp.TypeAPIKey, "versioning", "api_targets",
+	).Replace(sampleFile("GCP", "001", "high"))
+	if _, problems := parseArea(standards.AreaGCP, good); len(problems) > 0 {
+		t.Fatalf("a good rule was rejected:\n%s", strings.Join(problems, "\n"))
+	}
+	good = strings.TrimPrefix(good, "# Sample\n\n")
+	third := strings.ReplaceAll(good, "SWL-GCP-001", "SWL-GCP-003")
+	if _, problems := parseArea(standards.AreaGCP, good+third); len(problems) > 0 {
+		t.Fatalf("a gap was rejected:\n%s", strings.Join(problems, "\n"))
+	}
+	for _, text := range []string{third + good, good + good} {
+		if _, problems := parseArea(standards.AreaGCP, text); !containsProblem(problems, "not in order") {
+			t.Fatalf("IDs out of order were accepted: %v", problems)
+		}
+	}
+	for line, want := range map[string]string{"- Fix: Add a restriction.\n": "no Fix field", "- Not read: The key is absent.\n": "no Not read line"} {
+		_, problems := parseArea(standards.AreaGCP, strings.Replace(good, line, "", 1))
+		if !containsProblem(problems, want) {
+			t.Fatalf("want %q in:\n%s", want, strings.Join(problems, "\n"))
+		}
+	}
+}
+
 func TestDirectoryNames(t *testing.T) {
 	allowed := allowedStandardFiles()
 	if problems := unexpectedNames([]string{"README.md", "network.md", "extra.md"}, allowed); len(problems) == 0 {
@@ -285,7 +321,7 @@ func auditRepo(root string, catalog []standards.Rule) []string {
 		problems = append(problems, proseProblems("standards/"+name, string(text))...)
 		rules, parseErrs := parseArea(area, string(text))
 		problems = append(problems, parseErrs...)
-		if len(rules) < minRulesPerArea {
+		if area != standards.AreaGCP && len(rules) < minRulesPerArea {
 			problems = append(problems, fmt.Sprintf("the %s area has %d rules and each area has at least %d rules", area, len(rules), minRulesPerArea))
 		}
 		parsed = append(parsed, rules...)
@@ -449,6 +485,15 @@ func parseArea(area standards.Area, text string) ([]docRule, []string) {
 	if len(rules) == 0 {
 		problems = append(problems, "the "+string(area)+" file has no rule")
 	}
+	if area == standards.AreaGCP {
+		// A removed rule leaves a gap, so that the other rules keep their IDs.
+		for i := 1; i < len(rules); i++ {
+			if rules[i].id <= rules[i-1].id {
+				problems = append(problems, rules[i].id+" is not in order")
+			}
+		}
+		return rules, problems
+	}
 	for i, rule := range rules {
 		want := fmt.Sprintf("SWL-%s-%03d", code, i+1)
 		if rule.id != want {
@@ -466,6 +511,10 @@ func parseRule(area, code, heading string, lines []string) (docRule, []string) {
 	}
 	rule.id = heading
 	want := []string{"ID", "Severity", "Statement", "Reason", "Source"}
+	google := area == string(standards.AreaGCP)
+	if google {
+		want = append(want, "Fix")
+	}
 	index := 0
 	inCheck := false
 	var current *docRes
@@ -553,7 +602,7 @@ func parseRule(area, code, heading string, lines []string) (docRule, []string) {
 				problems = append(problems, heading+" has an unknown link target type "+value)
 			}
 			current.links[len(current.links)-1].target = value
-		case "Pass", "Fail", "Skip", "Note":
+		case "Pass", "Fail", "Skip", "Note", "Not read":
 			problems = append(problems, fieldProblems(heading, label, value)...)
 		default:
 			problems = append(problems, heading+" has an unknown check field "+label)
@@ -576,6 +625,7 @@ func parseRule(area, code, heading string, lines []string) (docRule, []string) {
 	}
 	problems = append(problems, fieldProblems(heading, "Statement", rule.statement)...)
 	problems = append(problems, fieldProblems(heading, "Reason", rule.reason)...)
+	problems = append(problems, fieldProblems(heading, "Fix", rule.fix)...)
 	if !strings.HasPrefix(rule.source, "https://") || strings.Contains(rule.source, " ") {
 		problems = append(problems, heading+" source is not one https link")
 	}
@@ -584,6 +634,9 @@ func parseRule(area, code, heading string, lines []string) (docRule, []string) {
 	}
 	if !hasLabel(lines, "Fail") {
 		problems = append(problems, heading+" has no Fail line")
+	}
+	if google && !hasLabel(lines, "Not read") {
+		problems = append(problems, heading+" has no Not read line")
 	}
 	attrs := 0
 	for _, res := range rule.resources {
@@ -607,6 +660,8 @@ func assignHeader(rule *docRule, label, value string) {
 		rule.reason = value
 	case "Source":
 		rule.source = value
+	case "Fix":
+		rule.fix = value
 	}
 }
 

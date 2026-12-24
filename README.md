@@ -100,6 +100,7 @@ Each scan appends one JSON line to `scan-log.jsonl` in the output directory.
 `swale discover` also appends this line.
 The line holds the scan time, the counts by type, and the IDs that were added, changed, and removed.
 The line also holds the names of the discoverers that failed and the error text.
+For a Google Cloud project, the line also holds the project and the types that the scan read.
 A failed scan does not stop the command.
 The command also writes each line to standard output.
 

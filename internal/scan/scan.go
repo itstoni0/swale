@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -104,6 +105,10 @@ type Request struct {
 // Counts holds the number of present resources for each type that a source read.
 // Added, Changed, and Removed hold stable resource IDs in order.
 // Failed holds the names of the sources that returned an error.
+// Scope is the scope of the scan.
+// Read holds, in order, each type that the scan read and wrote to the store without an error.
+// Read is empty when the scan stopped before its end.
+// The JSON of a summary does not hold Scope and Read.
 type Summary struct {
 	Source    string         `json:"source"`
 	Time      time.Time      `json:"time"`
@@ -113,6 +118,8 @@ type Summary struct {
 	Removed   []string       `json:"removed"`
 	Unchanged int            `json:"unchanged"`
 	Failed    []string       `json:"failed"`
+	Scope     Scope          `json:"-"`
+	Read      []string       `json:"-"`
 }
 
 // Bind gives session to a discovery function that returns a resource list.
@@ -192,6 +199,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		Changed: []string{},
 		Removed: []string{},
 		Failed:  []string{},
+		Scope:   req.Scope,
 	}
 	before, err := inventory.Current(ctx, req.Store)
 	if err != nil {
@@ -218,6 +226,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		present[rec.ID] = true
 	}
 	seen := map[string]bool{}
+	notWritten := map[string]bool{}
 	for _, res := range marked.Resources {
 		if err := ctx.Err(); err != nil {
 			return summary, fmt.Errorf("scan: %w", errors.Join(append(errs, err)...))
@@ -225,6 +234,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		id, err := inventory.ResourceID(res)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("scan: %w", err))
+			notWritten[res.Type] = true
 			continue
 		}
 		if seen[id] {
@@ -238,6 +248,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("scan: put %s: %w", id, err))
+			notWritten[res.Type] = true
 		case !added:
 			summary.Unchanged++
 		case present[id]:
@@ -259,6 +270,7 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("scan: remove %s: %w", rec.ID, err))
+			notWritten[rec.Resource.Type] = true
 			continue
 		}
 		if added {
@@ -268,6 +280,11 @@ func Run(ctx context.Context, req Request) (Summary, error) {
 	slices.Sort(summary.Added)
 	slices.Sort(summary.Changed)
 	slices.Sort(summary.Removed)
+	for _, typ := range slices.Sorted(maps.Keys(complete)) {
+		if !notWritten[typ] {
+			summary.Read = append(summary.Read, typ)
+		}
+	}
 	return summary, errors.Join(errs...)
 }
 

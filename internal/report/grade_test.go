@@ -3,7 +3,9 @@ package report
 import (
 	"github.com/itstoni0/swale/internal/inventory"
 	"github.com/itstoni0/swale/internal/standards"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestRules(t *testing.T) {
@@ -80,7 +82,9 @@ func TestRules(t *testing.T) {
 		{"SWL-RDS-007", "aws_db_instance", attrs{"engine": "postgres", "iam_database_authentication_enabled": "true"}, attrs{"engine": "postgres", "iam_database_authentication_enabled": "false"}, nil, nil, nil},
 		{"SWL-RDS-008", "aws_db_instance", attrs{"master_user_secret_status": "active"}, attrs{"master_user_secret_status": "impaired"}, nil, nil, nil},
 	}
-	if len(tests) != len(standards.All()) {
+	// google_test.go tests the Google Cloud rules.
+	aws := slices.DeleteFunc(standards.All(), func(r standards.Rule) bool { return r.Area == standards.AreaGCP })
+	if len(tests) != len(aws) {
 		t.Fatal("missing rule case")
 	}
 	for _, ex := range tests {
@@ -162,7 +166,7 @@ func TestRuleEdgeCases(t *testing.T) {
 
 func TestMFADeleteFindingIsLowAndSortsLast(t *testing.T) {
 	bucket := inventory.Resource{Type: "aws_s3_bucket", ID: "logs", Attributes: map[string]string{"versioning": "Enabled"}}
-	got := Grade(inventory.Inventory{Resources: []inventory.Resource{bucket}})
+	got := Grade(inventory.Inventory{Resources: []inventory.Resource{bucket}}, nil, time.Time{})
 	if len(got) < 2 {
 		t.Fatalf("findings = %+v", got)
 	}
