@@ -1,0 +1,191 @@
+name: terraform
+
+# This reusable workflow shows a checked plan in a pull request and applies that plan after the merge.
+# Refer to docs/pull-request-pipeline.md.
+
+on:
+  workflow_call:
+    inputs:
+      root:
+        description: The directory of the Terraform root, without a slash at the end.
+        type: string
+        required: true
+      terraform-version:
+        description: The Terraform version. The plan and the apply must use the same version.
+        type: string
+        required: true
+      google-identity-provider:
+        description: The full name of the workload identity provider. Leave it empty when the root does not use Google Cloud.
+        type: string
+        default: ""
+      google-plan-account:
+        description: The email address of the service account that can only read.
+        type: string
+        default: ""
+      google-apply-account:
+        description: The email address of the service account that can change the project.
+        type: string
+        default: ""
+    secrets:
+      hcp-token:
+        description: The HCP Terraform token for the state.
+        required: false
+
+permissions: {}
+
+env:
+  ROOT: ${{ inputs.root }}
+
+jobs:
+  plan:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    concurrency:
+      group: swale-plan-${{ inputs.root }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.hcp-token }}
+    steps:
+      - &checkout
+        name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The script and Swale come from the commit of this workflow, not from the caller.
+      - &checkout-swale
+        name: Check out Swale
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .swale-source
+          persist-credentials: false
+
+      - &setup-go
+        name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .swale-source/go.mod
+          cache-dependency-path: .swale-source/go.sum
+
+      - &setup-terraform
+        name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+          terraform_wrapper: false
+
+      # Swale moves out of the repository, so that the next steps do not see its source.
+      - &install-swale
+        name: Install Swale
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          (cd .swale-source && go build -o "$RUNNER_TEMP/bin/swale" ./cmd/swale)
+          cp .swale-source/scripts/pipeline.sh "$RUNNER_TEMP/bin/pipeline.sh"
+          rm -rf .swale-source
+          echo "$RUNNER_TEMP/bin" >>"$GITHUB_PATH"
+          {
+            echo "WORK=$RUNNER_TEMP/swale"
+            echo "TF_CLI_CONFIG_FILE=$RUNNER_TEMP/swale/terraform.rc"
+            echo "ARTIFACT=swale-plan-${ROOT//\//-}"
+          } >>"$GITHUB_ENV"
+
+      - name: Get the Google Cloud identity for the plan
+        if: inputs.google-identity-provider != ''
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ inputs.google-identity-provider }}
+          service_account: ${{ inputs.google-plan-account }}
+
+      # The first parent of the commit that GitHub makes for a pull request is the default branch.
+      - name: Make the plan and check it
+        id: plan
+        shell: bash
+        run: |
+          BASE="$(git rev-parse HEAD^1)" pipeline.sh plan
+          cp "$WORK/change.tfplan" "$WORK/comment.tfplan"
+          {
+            echo "report<<END_OF_REPORT"
+            cat "$WORK/report.md"
+            echo "END_OF_REPORT"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Show the plan and the verdict in the pull request
+        uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
+        with:
+          command: plan
+          working-directory: ${{ inputs.root }}
+          plan-file: ${{ runner.temp }}/swale/comment.tfplan
+          upload-plan: "false"
+          arg-lockfile: readonly
+          tag-actor: never
+          comment-pos-1: ${{ steps.plan.outputs.report }}
+
+      - name: Stop when the check failed
+        if: steps.plan.outputs.result != 'pass'
+        run: exit 1
+
+      - name: Save the plan for the apply
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ runner.temp }}/swale/saved
+          if-no-files-found: error
+          overwrite: true
+
+  apply:
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      pull-requests: write
+    concurrency:
+      group: swale-apply-${{ inputs.root }}
+      cancel-in-progress: false
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.hcp-token }}
+    steps:
+      - *checkout
+      - *checkout-swale
+      - *setup-go
+      - *setup-terraform
+      - *install-swale
+
+      - name: Get the plan of the pull request
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipeline.sh find
+
+      - name: Get the Google Cloud identity for the apply
+        if: inputs.google-identity-provider != ''
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ inputs.google-identity-provider }}
+          service_account: ${{ inputs.google-apply-account }}
+
+      - name: Check the plan again
+        env:
+          BASE: ${{ github.event.before }}
+        run: pipeline.sh verify
+
+      - name: Apply the plan
+        uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
+        with:
+          command: apply
+          working-directory: ${{ inputs.root }}
+          plan-file: ${{ runner.temp }}/swale/saved/change.tfplan
+          pr-number: ${{ steps.find.outputs.number }}
+          arg-lockfile: readonly
+          tag-actor: never

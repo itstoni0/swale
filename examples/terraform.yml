@@ -1,0 +1,32 @@
+name: infra
+
+# Copy this file to .github/workflows/ of the infrastructure repository.
+# Refer to docs/pull-request-pipeline.md for the setup.
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["infra/demo/**"]
+  push:
+    branches: [main]
+    paths: ["infra/demo/**"]
+
+permissions: {}
+
+jobs:
+  demo:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      pull-requests: write
+    # Replace SWALE_COMMIT with the full SHA of a commit on the default branch of Swale.
+    uses: itstoni0/swale/.github/workflows/terraform.yml@SWALE_COMMIT
+    with:
+      root: infra/demo
+      terraform-version: "1.14.3"
+      google-identity-provider: projects/123456789012/locations/global/workloadIdentityPools/github/providers/infra
+      google-plan-account: terraform-plan@example-project.iam.gserviceaccount.com
+      google-apply-account: terraform-apply@example-project.iam.gserviceaccount.com
+    secrets:
+      hcp-token: ${{ secrets.HCP_TERRAFORM_TOKEN }}

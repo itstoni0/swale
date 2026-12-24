@@ -1,0 +1,7 @@
+{
+  "purpose": "Test of the pull request pipeline.",
+  "protected": [
+    {"address": "terraform_data.kept", "reason": "The test tries to replace it."}
+  ],
+  "rules": []
+}
