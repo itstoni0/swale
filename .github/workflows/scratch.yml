@@ -1,0 +1,15 @@
+name: scratch
+on:
+  pull_request:
+permissions: {}
+jobs:
+  demo:
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      pull-requests: write
+    uses: ./.github/workflows/terraform.yml
+    with:
+      root: testdata/pipeline
+      terraform-version: "1.14.3"

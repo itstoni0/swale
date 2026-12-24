@@ -5,5 +5,5 @@ resource "terraform_data" "kept" {
 }
 
 resource "terraform_data" "note" {
-  input = "one"
+  input = "two"
 }
