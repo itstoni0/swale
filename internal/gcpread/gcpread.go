@@ -46,7 +46,7 @@ var (
 	ErrNotReadOnly  = errors.New("call is not in the read-only list")
 	ErrProject      = errors.New("project ID is not valid")
 	ErrToken        = errors.New("no access token")
-	ErrAPIDisabled  = errors.New("the API is not enabled")
+	ErrAPIDisabled  = errors.New("the API is not enabled, or a user credential has no quota project in " + QuotaEnv)
 	ErrBadAnswer    = errors.New("the API answer is not valid")
 	ErrAnswerSize   = errors.New("the API answer is too large")
 	ErrRepeatedPage = errors.New("the API repeated a page")
@@ -357,6 +357,7 @@ func (e *APIError) Error() string {
 }
 
 // Unwrap returns ErrAPIDisabled when the API is not enabled.
+// Google gives the same reason when a user credential has no quota project.
 func (e *APIError) Unwrap() error {
 	if e.Reason == "SERVICE_DISABLED" {
 		return ErrAPIDisabled

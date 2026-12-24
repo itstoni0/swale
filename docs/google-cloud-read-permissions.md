@@ -101,6 +101,12 @@ It must have the scope `cloud-platform`, or the scopes `iam` and `cloud-platform
 A user credential also keeps its own scopes.
 Thus the custom role is the limit that you must set.
 
+Some APIs, for example the Firebase Management API, refuse a user credential that has no quota project.
+The answer has the reason `SERVICE_DISABLED`, also when the API is enabled in the project.
+Set the environment variable `GOOGLE_CLOUD_QUOTA_PROJECT` to the ID of the project that you scan.
+Without this variable, Swale uses the quota project in the file of the Application Default Credentials.
+The identity must have the permission `serviceusage.services.use` on the quota project.
+
 Application Default Credentials can call a token server to get an access token.
 That call goes through the Google authentication library and not through the list above.
 Each API call goes through the list.

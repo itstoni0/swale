@@ -146,7 +146,7 @@ func TestAPIErrors(t *testing.T) {
 		code             int
 		disabled         bool
 	}{
-		{"disabled", disabled, "the API is not enabled: the API answered with status 403 PERMISSION_DENIED SERVICE_DISABLED", 403, true},
+		{"disabled", disabled, "the API is not enabled, or a user credential has no quota project in GOOGLE_CLOUD_QUOTA_PROJECT: the API answered with status 403 PERMISSION_DENIED SERVICE_DISABLED", 403, true},
 		{"denied", `{"error":{"status":"PERMISSION_DENIED"}}`, "the API answered with status 403 PERMISSION_DENIED", 403, false},
 		{"echo", `{"error":{"status":"` + gcptest.Token + `","details":[{"reason":"` + gcptest.Token + `"}]}}`, "the API answered with status 401", 401, false},
 		{"not JSON", gcptest.Token, "the API answered with status 502", 502, false},
