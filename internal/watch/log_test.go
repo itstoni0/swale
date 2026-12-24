@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/itstoni0/swale/internal/scan"
 	"github.com/itstoni0/swale/internal/watch"
 )
 
@@ -98,5 +100,69 @@ func TestLastComplete(t *testing.T) {
 		if _, err := watch.LastComplete(path); err == nil || !strings.Contains(err.Error(), "line 1 is not valid") {
 			t.Fatalf("LastComplete of %q = %v", line, err)
 		}
+	}
+}
+
+func TestLastRead(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, watch.LogFile)
+	want := func(want map[string][]string) {
+		t.Helper()
+		got, err := watch.LastRead(path)
+		if err != nil || len(got) != len(want) {
+			t.Fatalf("LastRead = %v, %v, want %v", got, err, want)
+		}
+		for project, types := range want {
+			if read, ok := got[project]; !ok || !slices.Equal(read, types) {
+				t.Fatalf("LastRead = %v, want %v", got, want)
+			}
+		}
+	}
+	add := func(scope scan.Scope, types ...string) {
+		t.Helper()
+		summary := scanSummary()
+		summary.Scope, summary.Read = scope, types
+		if err := watch.Append(path, watch.NewEntry(start, summary, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line := func(text string) {
+		t.Helper()
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if _, err := file.WriteString(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(nil)
+
+	// The entry of an AWS scan has no new field.
+	add(scan.Scope{Account: "123456789012", Region: "eu-west-1"}, "aws_vpc")
+	want(nil)
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "project") || strings.Contains(string(data), "read") {
+		t.Fatalf("the entry of an AWS scan = %s, %v", data, err)
+	}
+
+	one, two := scan.Scope{Account: "sample-one"}, scan.Scope{Account: "sample-two"}
+	add(one, "google_project", "google_apikeys_key")
+	add(two, "google_project")
+	want(map[string][]string{"sample-one": {"google_project", "google_apikeys_key"}, "sample-two": {"google_project"}})
+
+	// The last scan of a project replaces its earlier scan, also when it read nothing.
+	add(one)
+	want(map[string][]string{"sample-one": nil, "sample-two": {"google_project"}})
+
+	// A line that is not valid can hide a scan of each project.
+	line("not JSON\n{}\n")
+	want(map[string][]string{"sample-one": nil, "sample-two": nil})
+	add(one, "google_project")
+	want(map[string][]string{"sample-one": {"google_project"}, "sample-two": nil})
+
+	if _, err := watch.LastRead(dir); err == nil {
+		t.Fatal("read a directory as the log")
 	}
 }

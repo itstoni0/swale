@@ -50,7 +50,11 @@ func (w workspace) run(ctx context.Context, op string) (any, error) {
 	}
 	switch op {
 	case "report":
-		findings := report.Grade(inv)
+		read, err := watch.LastRead(filepath.Join(w.dir, watch.LogFile))
+		if err != nil {
+			return nil, err
+		}
+		findings := report.Grade(inv, read, time.Now())
 		return findings, report.Write(w.dir, findings)
 	case "generate":
 		return generate.Write(filepath.Join(w.dir, "units"), inv, catalog.Public())

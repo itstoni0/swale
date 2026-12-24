@@ -22,6 +22,7 @@ The area codes follow.
 - ECS is the ECS area.
 - ALB is the load balancer area.
 - RDS is the RDS area.
+- GCP is the Google Cloud area.
 
 An example ID is SWL-S3-001.
 
@@ -35,11 +36,14 @@ An example ID is SWL-S3-001.
 ## File format
 
 Each rule has an ID, a severity, a statement, a reason, and a source link.
+A Google Cloud rule also has a fix.
 The check section names the inventory resource type.
 The check section names the attribute keys.
 Every Pass line is required when the check applies.
 Any Fail line fails the check.
 A Skip line means the check does not apply.
+A Not read line means the rule could not read its data.
+The rule then does not pass, and the report holds a finding with the result `not-read`.
 The letter N in an attribute key stands for a positive integer.
 The series starts at 1.
 The series ends when the next key is absent.
@@ -54,14 +58,26 @@ The relation is member_of or uses.
 - `ecs.md` holds the ECS rules.
 - `alb.md` holds the load balancer rules.
 - `rds.md` holds the RDS rules.
+- `gcp.md` holds the Google Cloud rules.
 
 ## Approval
 
 Tone approves each new rule in the pull request that adds the rule.
 A change to a rule uses the same approval.
 
+To remove a Google Cloud rule, delete these parts:
+
+- The section of the rule in `gcp.md`.
+- The line of the rule in `internal/standards/catalog.go`.
+- The line of the rule in `internal/report/reasons.go`.
+- The line and the function of the rule in `internal/report/google.go`.
+- The tests that name the rule.
+
+The other rules keep their IDs, and nobody uses the ID of the removed rule again.
+
 ## Scope
 
-The areas are network, S3, IAM, ECS, ALB, and RDS.
+The areas are network, S3, IAM, ECS, ALB, RDS, and Google Cloud.
+The areas before Google Cloud are for AWS.
 The rules are architecture practice.
 A rule uses only values that discovery stores today.
