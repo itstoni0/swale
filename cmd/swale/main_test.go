@@ -118,6 +118,11 @@ func TestMCPTools(t *testing.T) {
 	if err != nil || len(list.Tools) != 12 {
 		t.Fatalf("%v %v", list, err)
 	}
+	for _, tool := range list.Tools {
+		if tool.Name == "discover" && (!strings.Contains(tool.Description, "AWS account") || !strings.Contains(tool.Description, "Google Cloud project")) {
+			t.Fatalf("discover description = %q", tool.Description)
+		}
+	}
 	for _, name := range []string{"report", "generate"} {
 		result, err := client.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{}})
 		if err != nil || result.IsError {

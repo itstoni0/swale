@@ -45,6 +45,33 @@ A unit with an S3 backend fails.
 The scan then fails and writes nothing to the inventory store.
 The error names each unit that Swale could not read, and it tells that remote state was not read.
 
+## Plain Terraform roots
+
+The repository can also hold Terraform roots that do not use Terragrunt.
+Swale reads the local state file of such a root as a file, and it runs no Terraform command there.
+The state read thus needs no `terraform init`.
+
+A directory is a plain Terraform root when one of these is true:
+
+- It holds a file with the name `terraform.tfstate`.
+  This includes each `terraform.tfstate.d/WORKSPACE` directory.
+- It has a `backend` block with settings, or a `cloud` block.
+- The repository has no Terragrunt unit, and the directory has a `backend` block or a `provider` block.
+- The repository has no Terragrunt unit, and the directory is the `-repo` path and has Terraform code.
+
+Swale reads the file at the `path` of a `local` backend, or else `terraform.tfstate`.
+The file must be in the `-repo` path.
+
+Swale does not read the remote state of a plain Terraform root, also with a state profile.
+When Swale cannot read the state of a root, the scan fails, writes nothing, and names the root.
+This occurs for a remote backend, for a root with no state file, and for a file that is not a state of version 4.
+To scan without that root, give a `-repo` path that does not hold it.
+
+In a repository with a Terragrunt unit, a directory with an empty `backend` block or with only a `provider` block looks the same as a module.
+Swale does not report such a directory.
+When it is a root and its state is not in the repository, Swale marks its resources as unmanaged.
+Terragrunt must be on the PATH also when the repository holds only plain Terraform roots.
+
 ## No backend bootstrap, no lock, no state write
 
 Swale makes these settings for each command:

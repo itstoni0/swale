@@ -57,6 +57,8 @@ Only `show -json` and `state pull` get this profile.
 Swale never gives the discovery credentials to Terragrunt.
 Without `-state-profile`, Swale reads only local state.
 When Swale cannot read the state of a unit, the scan fails, writes nothing, and names each unit that it could not read.
+Swale also reads the local state of a Terraform root that does not use Terragrunt.
+Refer to [Plain Terraform roots](docs/iam-state-read-policy.md#plain-terraform-roots).
 Swale reads the state in a private temporary copy of the repository, so that the repository stays unchanged.
 Swale removes the copy after the scan.
 Refer to [The repository stays unchanged](docs/iam-state-read-policy.md#the-repository-stays-unchanged).
@@ -75,7 +77,7 @@ The first scan after the upgrade adds one version that clears that Region, and t
 The command prints a JSON summary of the resources that were added, changed, and removed.
 `swale report` and `swale generate` read the current resources from the store.
 
-To read a Google Cloud project, refer to [Google Cloud](docs/google-cloud-read-permissions.md).
+To read a Google Cloud project with its Firebase apps, API keys, and IAM resources, refer to [Google Cloud](docs/google-cloud-read-permissions.md).
 
 ```sh
 swale discover -provider gcp -project sample-project -repo /path/to/terragrunt/repo -dir "$work"

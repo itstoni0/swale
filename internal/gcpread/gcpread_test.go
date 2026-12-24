@@ -2,11 +2,18 @@ package gcpread_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -92,6 +99,14 @@ func TestRefusedCallsStayInTheProcess(t *testing.T) {
 		"unlisted query":       {Method: "GET", Host: gcpread.HostResourceManager, Path: path, Query: url.Values{"access_token": {"x"}}},
 		"method in query":      {Method: "GET", Host: gcpread.HostServiceUsage, Path: servicesCall.Path, Query: url.Values{"$httpMethod": {"DELETE"}}},
 		"method with a space":  {Method: "GET /x", Host: gcpread.HostResourceManager, Path: path},
+		"API key value":        {Method: "GET", Host: gcpread.HostAPIKeys, Path: "/v2/projects/" + project + "/locations/global/keys/key-1/keyString"},
+		"API key lookup":       {Method: "GET", Host: gcpread.HostAPIKeys, Path: "/v2/keys:lookupKey", Query: url.Values{"keyString": {"x"}}},
+		"app configuration":    {Method: "GET", Host: gcpread.HostFirebase, Path: "/v1beta1/projects/" + project + "/androidApps/1:2:android:3/config"},
+		"admin configuration":  {Method: "GET", Host: gcpread.HostFirebase, Path: "/v1beta1/projects/" + project + "/adminSdkConfig"},
+		"new account key":      {Method: "POST", Host: gcpread.HostIAM, Path: "/v1/projects/" + project + "/serviceAccounts/a@example.com/keys", Body: "{}"},
+		"account token":        {Method: "POST", Host: gcpread.HostIAM, Path: "/v1/projects/" + project + "/serviceAccounts/a@example.com:signJwt", Body: "{}"},
+		"set IAM policy":       {Method: "POST", Host: gcpread.HostResourceManager, Path: path + ":setIamPolicy", Body: "{}"},
+		"deleted API keys":     {Method: "GET", Host: gcpread.HostAPIKeys, Path: "/v2/projects/" + project + "/locations/global/keys", Query: url.Values{"showDeleted": {"true"}}},
 		"host with a new line": {Method: "GET", Host: "a\nb", Path: path},
 	}
 	for name, call := range tests {
@@ -309,6 +324,65 @@ func TestApplicationDefaultCredentials(t *testing.T) {
 		}
 		if err := s.Read(t.Context(), projectCall, &struct{}{}); err != nil || quota != want {
 			t.Fatalf("quota project = %q, want %q, error %v", quota, want, err)
+		}
+	}
+}
+
+// TestEachHostGetsItsScope reads the scope that a service account key asks for.
+func TestEachHostGetsItsScope(t *testing.T) {
+	private, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := json.Marshal(map[string]string{
+		"type": "service_account", "client_email": "reader@sample-project.iam.gserviceaccount.com", "private_key_id": "fake",
+		"private_key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})),
+		"token_uri":   "https://oauth2.googleapis.com/token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The token of each scope is the last part of the scope.
+	transport := gcptest.Transport(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "oauth2.googleapis.com" {
+			fmt.Fprintf(w, `{"got":%q}`, r.Header.Get("Authorization"))
+			return
+		}
+		parts := strings.Split(r.FormValue("assertion"), ".")
+		if len(parts) != 3 {
+			t.Errorf("the assertion has %d parts", len(parts))
+			return
+		}
+		data, err := base64.RawURLEncoding.DecodeString(parts[1])
+		var claims struct{ Scope string }
+		if err != nil || json.Unmarshal(data, &claims) != nil {
+			t.Errorf("assertion = %q, %v", data, err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3600}`, path.Base(claims.Scope))
+	}))
+	name := filepath.Join(t.TempDir(), "account.json")
+	if err := os.WriteFile(name, file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(gcpread.TokenEnv, "")
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", name)
+	s, err := gcpread.Open(t.Context(), gcpread.Settings{Project: project, Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for call, want := range map[*gcpread.Call]string{
+		&projectCall:  "Bearer cloud-platform.read-only",
+		&servicesCall: "Bearer cloud-platform.read-only",
+		{Method: "GET", Host: gcpread.HostIAM, Path: "/v1/projects/" + project + "/serviceAccounts"}: "Bearer iam",
+	} {
+		var out struct{ Got string }
+		if err := s.Read(t.Context(), *call, &out); err != nil || out.Got != want {
+			t.Fatalf("%s got %q, want %q, error %v", call.Host, out.Got, want, err)
 		}
 	}
 }

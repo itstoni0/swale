@@ -1,4 +1,5 @@
-// Package managed marks each inventory resource from a Terragrunt repository.
+// Package managed marks each inventory resource from the Terraform state of a repository.
+// The repository can hold Terragrunt units and plain Terraform roots.
 // Mark reads state as JSON.
 // Mark does not write state.
 package managed
@@ -27,12 +28,15 @@ var (
 )
 
 // UnreadError names the units whose state Mark could not read.
-// Units holds each unit path relative to the repository root, with slashes, in sorted order.
+// Units holds each path relative to the repository root, with slashes, in sorted order.
+// Units holds Terragrunt units and plain Terraform roots.
 // The repository root itself is ".".
+// Roots holds the paths in Units that are plain Terraform roots.
 // Err holds one error for each unit.
 // An UnreadError matches ErrStateUnread.
 type UnreadError struct {
 	Units []string
+	Roots []string
 	Err   error
 }
 
@@ -51,7 +55,8 @@ func (e *UnreadError) Unwrap() []error {
 }
 
 // Mark sets Managed on each resource in inv.
-// Mark reads Terragrunt units under root.
+// Mark reads Terragrunt units under root with Terragrunt.
+// Mark reads the local state file of each plain Terraform root under root with no command.
 // Mark returns a new resource list.
 // Mark leaves inv unchanged.
 // A resource is managed when its ID or its ARN is in state.
@@ -98,7 +103,19 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 
 	known := make(map[string]struct{})
 	var unread error
-	var units []string
+	// Find the plain roots first, because a Terragrunt command can write files into a unit directory.
+	states, err := findStates(root, dirs)
+	if err != nil {
+		assign(out.Resources, nil, true)
+		return out, fmt.Errorf("mark resources: %w: find Terraform roots: %w", ErrStateUnread, err)
+	}
+	var units, roots []string
+	for _, state := range states {
+		if err := state.read(known); err != nil {
+			unread = errors.Join(unread, fmt.Errorf("read state of Terraform root %s: %w", state.root, err))
+			units, roots = append(units, state.root), append(roots, state.root)
+		}
+	}
 	for _, dir := range dirs {
 		showOut, runErr := run.Run(ctx, dir, "terragrunt", "show", "-json")
 		if runErr == nil {
@@ -119,7 +136,7 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 	assign(out.Resources, known, unread != nil)
 	if unread != nil {
 		slices.Sort(units)
-		return out, fmt.Errorf("mark resources: %w", &UnreadError{Units: units, Err: unread})
+		return out, fmt.Errorf("mark resources: %w", &UnreadError{Units: units, Roots: roots, Err: unread})
 	}
 	return out, nil
 }
@@ -239,12 +256,18 @@ func collect(mod *moduleState, ids map[string]struct{}) {
 		if res.Mode != "managed" {
 			continue
 		}
-		addIdentity(ids, res.Type, res.Values["id"])
-		addIdentity(ids, res.Type, res.Values["arn"])
+		addResource(ids, res.Type, res.Values)
 	}
 	for i := range mod.ChildModules {
 		collect(&mod.ChildModules[i], ids)
 	}
+}
+
+// addResource adds the identities of one managed resource in state.
+func addResource(ids map[string]struct{}, typ string, values map[string]any) {
+	addIdentity(ids, typ, values["id"])
+	addIdentity(ids, typ, values["arn"])
+	addMembers(ids, typ, values)
 }
 
 // addIdentity stores a text ID or ARN.
@@ -266,6 +289,17 @@ func addIdentity(ids map[string]struct{}, typ string, value any) {
 // Two Google Cloud types can have the same ID, for example google_project and google_firebase_project.
 // The key of a Google Cloud resource thus holds the type.
 func identity(typ, id string) string {
+	switch typ {
+	case typeIAMMember:
+		// The provider keeps the project as the code gives it, with or without this prefix.
+		id = strings.TrimPrefix(id, "projects/")
+	case typeAccountKey:
+		// The provider creates a key through projects/-, so the project in the ID can be a wildcard.
+		// The email address and the key ID are sufficient.
+		if _, rest, ok := strings.Cut(id, "/serviceAccounts/"); ok {
+			id = rest
+		}
+	}
 	if strings.HasPrefix(typ, "google_") {
 		return typ + "/" + id
 	}

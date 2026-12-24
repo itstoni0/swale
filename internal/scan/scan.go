@@ -17,6 +17,7 @@ import (
 	"github.com/itstoni0/swale/internal/awsread"
 	"github.com/itstoni0/swale/internal/discover/alb"
 	"github.com/itstoni0/swale/internal/discover/ecs"
+	"github.com/itstoni0/swale/internal/discover/firebase"
 	"github.com/itstoni0/swale/internal/discover/gcp"
 	"github.com/itstoni0/swale/internal/discover/iam"
 	"github.com/itstoni0/swale/internal/discover/network"
@@ -154,11 +155,21 @@ func AWSSources(session *awsread.Session) []Source {
 // GCPSources returns the sources that each scan of a Google Cloud project runs.
 // Add one entry to this list to register a source.
 // Each type is global, because the scan scope of Google Cloud is the project.
+// Each part of the project that has its own permission is its own source.
+// A disabled API or a missing permission thus fails only the source that needs it.
 func GCPSources(session *gcpread.Session) []Source {
-	project := []string{gcp.TypeProject, gcp.TypeService}
-	return []Source{
-		{Name: "project", Read: Bind(session, gcp.Discover), Types: project, Global: project},
+	out := []Source{
+		{Name: "project", Read: Bind(session, gcp.Discover), Types: []string{gcp.TypeProject, gcp.TypeService}},
+		{Name: "firebase", Read: Bind(session, firebase.Discover), Types: []string{firebase.TypeProject, firebase.TypeAndroidApp, firebase.TypeAppleApp}},
+		{Name: "api-keys", Read: Bind(session, gcp.DiscoverAPIKeys), Types: []string{gcp.TypeAPIKey}},
+		{Name: "service-accounts", Read: Bind(session, gcp.DiscoverServiceAccounts), Types: []string{gcp.TypeServiceAccount, gcp.TypeServiceAccountKey}},
+		{Name: "custom-roles", Read: Bind(session, gcp.DiscoverRoles), Types: []string{gcp.TypeCustomRole}},
+		{Name: "project-iam", Read: Bind(session, gcp.DiscoverMembers), Types: []string{gcp.TypeIAMMember}},
 	}
+	for i := range out {
+		out[i].Global = out[i].Types
+	}
+	return out
 }
 
 // Run does one scan.

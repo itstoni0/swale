@@ -20,6 +20,12 @@ func TestAllowedCallsAreReads(t *testing.T) {
 		if !strings.HasSuffix(r.host, ".googleapis.com") || !strings.Contains(r.path, "/projects/{project}") {
 			t.Errorf("%s%s is not a call for one project", r.host, r.path)
 		}
+		// These calls are reads that return a credential or a value of an API key.
+		for _, word := range []string{"keyString", "getConfig", "/config", "adminSdkConfig", ":lookupKey"} {
+			if strings.Contains(r.path, word) {
+				t.Errorf("%s%s returns a credential", r.host, r.path)
+			}
+		}
 	}
 }
 

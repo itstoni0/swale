@@ -97,7 +97,7 @@ func (w workspace) scan(ctx context.Context, path string, when time.Time) (scan.
 // mark reads the state in a private copy of the repository, so that the repository stays unchanged.
 // mark removes the copy also when the state read fails.
 // Only the state-read commands get the state profile.
-// When a unit state could not be read and the user gave no state profile, the error tells that Swale did not read remote state.
+// When the state of a Terragrunt unit could not be read and the user gave no state profile, the error tells that Swale did not read remote state.
 func (w workspace) mark(ctx context.Context, inv inventory.Inventory) (marked inventory.Inventory, err error) {
 	repo, err := managed.CopyRepo(ctx, w.repo)
 	if err != nil {
@@ -107,7 +107,7 @@ func (w workspace) mark(ctx context.Context, inv inventory.Inventory) (marked in
 	runner := managed.ExecRunner{StateProfile: w.stateProfile, PluginCacheDir: repo.PluginCacheDir}
 	marked, err = managed.Mark(ctx, runner, repo.Root, inv)
 	var unread *managed.UnreadError
-	if w.stateProfile == "" && errors.As(err, &unread) {
+	if w.stateProfile == "" && errors.As(err, &unread) && len(unread.Units) > len(unread.Roots) {
 		err = fmt.Errorf("%w; remote state was not read: no -state-profile was given, so Swale gave Terragrunt no AWS credentials", err)
 	}
 	return marked, err
@@ -133,7 +133,7 @@ func current(ctx context.Context, path string) (inventory.Inventory, error) {
 
 func (w workspace) server() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "swale", Version: "0.1.0"}, nil)
-	for _, tool := range []struct{ name, description string }{{"discover", "Scan AWS resources into the versioned inventory store and record removals."}, {"report", "Grade the current inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
+	for _, tool := range []struct{ name, description string }{{"discover", "Scan the resources of an AWS account and Region or of a Google Cloud project into the versioned inventory store and record removals."}, {"report", "Grade the current inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
 		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Description: tool.description}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			result, err := w.run(ctx, tool.name)
 			return nil, result, err
@@ -167,7 +167,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	fs.StringVar(&w.dir, "dir", report.DefaultDir, "local inventory and output directory")
 	if op == "discover" || op == "watch" || op == "mcp" {
-		fs.StringVar(&w.repo, "repo", ".", "Terragrunt repository")
+		fs.StringVar(&w.repo, "repo", ".", "Terragrunt or Terraform repository")
 		fs.StringVar(&w.stateProfile, "state-profile", "", "AWS `profile` that reads remote Terraform state; only the state-read commands show -json and state pull get it")
 		w.providerFlags(fs)
 	}

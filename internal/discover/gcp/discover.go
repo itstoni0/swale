@@ -1,4 +1,5 @@
-// Package gcp discovers a Google Cloud project and its enabled services.
+// Package gcp discovers a Google Cloud project, its enabled services, its API keys, and its IAM resources.
+// Each Discover function reads one part, so that a failure of one part does not hide the others.
 // The package reads through a gcpread session and makes no write call.
 package gcp
 
@@ -50,6 +51,11 @@ type service struct {
 // ProjectID returns the inventory ID of a project.
 // The ID is the ID in Terraform state.
 func ProjectID(id string) string { return "projects/" + id }
+
+// ProjectLink returns the link from a resource to its project.
+func ProjectLink(id string) inventory.Link {
+	return inventory.Link{Relation: RelationMemberOf, TargetType: TypeProject, TargetID: ProjectID(id)}
+}
 
 // Discover reads the project of the session and its enabled services.
 // Discover returns no resource when a call fails.
@@ -105,7 +111,7 @@ func Discover(ctx context.Context, session *gcpread.Session) ([]inventory.Resour
 			Account:    id,
 			Managed:    inventory.StatusUnknown,
 			Attributes: map[string]string{"project": id, "service": name},
-			Links:      []inventory.Link{{Relation: RelationMemberOf, TargetType: TypeProject, TargetID: ProjectID(id)}},
+			Links:      []inventory.Link{ProjectLink(id)},
 		})
 	}
 	return out, nil
