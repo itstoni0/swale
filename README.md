@@ -134,6 +134,7 @@ swale check -plan plan.json -intent swale.json -request request.json -dir "$work
 ```
 
 Refer to [Check a Terraform plan](docs/plan-check.md) for the file formats, the rules, and the hash.
+Refer to [Plan in a pull request](docs/pull-request-pipeline.md) for the GitHub Actions workflow that checks and applies a plan.
 
 ## Give an agent the context of a stack
 

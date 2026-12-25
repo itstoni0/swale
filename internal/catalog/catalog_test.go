@@ -1145,10 +1145,11 @@ func TestRepositoryHasNoModuleSource(t *testing.T) {
 		}
 		// A generated raw unit writes a provider resource address.
 		// That file is not catalog module source.
+		// The root for the pipeline test holds only terraform_data, which is a part of Terraform.
 		// The check still rejects a resource block in every other file.
 		if strings.Contains(string(text), "res"+"ource "+string('"')) {
 			relSlash := filepath.ToSlash(rel)
-			if !strings.HasPrefix(relSlash, "internal/generate/testdata/") {
+			if !strings.HasPrefix(relSlash, "internal/generate/testdata/") && relSlash != "testdata/pipeline/main.tf" {
 				t.Errorf("terraform resource block in %s", path)
 			}
 		}

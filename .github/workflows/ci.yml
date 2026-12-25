@@ -312,3 +312,63 @@ jobs:
             ${{ runner.temp }}/roundtrip/report.*
             ${{ runner.temp }}/roundtrip/*.plan.json
       - *stop-emulator
+
+  # Check the reusable workflow for infrastructure repositories.
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.14.3"
+          terraform_wrapper: false
+
+      # This release of actionlint does not know the new properties of the job context.
+      - name: Check the workflows
+        shell: bash
+        run: |
+          file="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$file"
+          printf '%s  %s\n' "$ACTIONLINT_SHA256" "$file" | sha256sum -c -
+          tar -xzf "$file" actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" \
+            -ignore 'property "workflow_(sha|repository)" is not defined in object type' \
+            .github/workflows/*.yml examples/*.yml
+
+      - name: Test the script
+        run: scripts/pipeline-test.sh
+
+      # The code changes after the plan, so only the saved plan gives the value "one".
+      - name: Make a plan
+        working-directory: testdata/pipeline
+        run: |
+          terraform init -input=false
+          terraform plan -input=false -out="$RUNNER_TEMP/saved.tfplan"
+          sed -i 's/"one"/"changed"/' main.tf
+
+      - name: Apply the saved plan with the action
+        uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
+        with:
+          command: apply
+          working-directory: testdata/pipeline
+          plan-file: ${{ runner.temp }}/saved.tfplan
+          arg-lockfile: readonly
+          comment-pr: never
+
+      - name: Check that the action used the saved plan
+        working-directory: testdata/pipeline
+        run: |
+          value="$(terraform show -json | jq -r '.values.root_module.resources[] | select(.name == "note") | .values.input')"
+          if [ "$value" != "one" ]; then
+            echo "The value is $value and not one." >&2
+            exit 1
+          fi
