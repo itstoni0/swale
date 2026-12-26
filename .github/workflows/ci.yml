@@ -313,6 +313,24 @@ jobs:
             ${{ runner.temp }}/roundtrip/*.plan.json
       - *stop-emulator
 
+  # Read the state of a plain Terraform root with a real Terraform release.
+  # A false HCP Terraform and a false S3 on a loopback address give the state.
+  # The job uses no account and reads no secret.
+  remote-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.13.5"
+          terraform_wrapper: false
+      - name: Read remote state with Terraform
+        run: go test -tags terraform -run '^TestTerraform' -count=1 -v ./internal/managed/
+
   # Check the reusable workflow for infrastructure repositories.
   pipeline:
     runs-on: ubuntu-latest

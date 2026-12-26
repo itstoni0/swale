@@ -28,8 +28,9 @@ The ECS cluster plan can also create one `time_sleep` resource, which makes no A
 The script also adds two sample units that keep their state in an S3 backend in the emulator.
 One unit uses the S3 lock file, and the other unit uses a DynamoDB lock table.
 Each unit manages one bucket.
-A scan without a state profile must fail and name both units.
-A scan with a state profile must mark both buckets as managed and must not change the state bucket or the lock table.
+A plain Terraform root in the sample repository keeps the state of two workspaces in the same backend, and each workspace manages one bucket.
+A scan without a state profile must fail and name both units and the root.
+A scan with a state profile must mark the four buckets as managed and must not change the state bucket or the lock table.
 After each scan, `git status` in the sample repository must show no change.
 
 ```sh
@@ -53,16 +54,18 @@ When the repository keeps state in an S3 backend, add `-state-profile` with the 
 swale discover -repo /path/to/terragrunt/repo -dir "$work" -state-profile swale-state
 ```
 
-Only `show -json` and `state pull` get this profile.
-Swale never gives the discovery credentials to Terragrunt.
-Without `-state-profile`, Swale reads only local state.
+Only the commands that read state get this profile.
+Swale never gives the discovery credentials to Terragrunt or Terraform.
+Without `-state-profile`, Swale does not read state in S3.
 When Swale cannot read the state of a unit, the scan fails, writes nothing, and names each unit that it could not read.
-Swale also reads the local state of a Terraform root that does not use Terragrunt.
+Swale also reads the state of a Terraform root that does not use Terragrunt.
+The state can be local, in an S3 backend, or in an HCP Terraform workspace.
+For HCP Terraform, add `-state-host app.terraform.io` and set the token in the environment variable `TF_TOKEN_app_terraform_io`.
 Refer to [Plain Terraform roots](docs/iam-state-read-policy.md#plain-terraform-roots).
 Swale reads the state in a private temporary copy of the repository, so that the repository stays unchanged.
 Swale removes the copy after the scan.
 Refer to [The repository stays unchanged](docs/iam-state-read-policy.md#the-repository-stays-unchanged).
-`swale watch` and `swale mcp` also accept `-state-profile`.
+`swale watch` and `swale mcp` also accept `-state-profile` and `-state-host`.
 Refer to the [state-read IAM policy](docs/iam-state-read-policy.md).
 
 `swale discover` writes the resources to a versioned inventory store in the `inventory` directory of the output directory.

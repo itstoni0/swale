@@ -157,7 +157,9 @@ Refer to [Plain Terraform roots](iam-state-read-policy.md#plain-terraform-roots)
 Swale does not give `GOOGLE_OAUTH_ACCESS_TOKEN` or `GOOGLE_APPLICATION_CREDENTIALS` to Terragrunt.
 Terragrunt can still find the credential file of the gcloud CLI under the home directory.
 A unit with a `gcs` backend can use only that file.
-When Swale cannot read the state of a unit, the scan fails, writes nothing, and names the unit.
+Swale does not read a `gcs` backend of a plain Terraform root.
+For an `s3` backend or a `cloud` block, refer to [Remote state of a plain Terraform root](iam-state-read-policy.md#remote-state-of-a-plain-terraform-root).
+When Swale cannot read the state of a unit or of a root, the scan fails, writes nothing, and names it.
 
 ## Reports and generated units
 

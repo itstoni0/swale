@@ -181,7 +181,7 @@ func markSample(t *testing.T) (inventory.Inventory, *fakeRunner) {
 	fake := sampleRunner(t, root)
 	in, _ := samplePair()
 	snapshot := append([]inventory.Resource(nil), in.Resources...)
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if err != nil {
 		t.Fatalf("Mark: %v\ncalls: %#v", err, fake.calls)
 	}
@@ -341,7 +341,7 @@ func TestUnknownWhenShowCommandFails(t *testing.T) {
 		{Type: "aws_vpc", Managed: inventory.StatusManaged},
 	}}
 	snapshot := append([]inventory.Resource(nil), in.Resources...)
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if !errors.Is(err, managed.ErrStateUnread) {
 		t.Fatalf("error %v, want %v", err, managed.ErrStateUnread)
 	}
@@ -387,7 +387,7 @@ func TestUnknownWhenShowJSONIsInvalid(t *testing.T) {
 			in := inventory.Inventory{Resources: []inventory.Resource{
 				{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusUnmanaged},
 			}}
-			got, err := managed.Mark(context.Background(), fake, root, in)
+			got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 			if !errors.Is(err, managed.ErrStateUnread) {
 				t.Fatalf("error %v, want %v", err, managed.ErrStateUnread)
 			}
@@ -408,7 +408,7 @@ func TestEmptyStateIsUnmanaged(t *testing.T) {
 	in := inventory.Inventory{Resources: []inventory.Resource{
 		{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusManaged},
 	}}
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestStateIdentityRules(t *testing.T) {
 		inventory.StatusUnmanaged,
 		inventory.StatusUnmanaged,
 	}
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +534,7 @@ func TestFindOutputRejected(t *testing.T) {
 				{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusManaged, Tags: map[string]string{"Name": "keep"}},
 			}}
 			snapshot := append([]inventory.Resource(nil), in.Resources...)
-			got, err := managed.Mark(context.Background(), fake, root, in)
+			got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 			if !errors.Is(err, managed.ErrStateUnread) {
 				t.Fatalf("error %v, want %v", err, managed.ErrStateUnread)
 			}
@@ -573,7 +573,7 @@ func TestNoUnits(t *testing.T) {
 			in := inventory.Inventory{Resources: []inventory.Resource{
 				{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusManaged},
 			}}
-			got, err := managed.Mark(context.Background(), fake, root, in)
+			got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -593,7 +593,7 @@ func TestNilResourceListStaysNil(t *testing.T) {
 	fake := &fakeRunner{out: map[string][]byte{
 		commandKey(root, "terragrunt", "find", "--json"): []byte(`[]`),
 	}}
-	got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{})
+	got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{}, managed.Remote{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestDuplicateUnitIsReadOnce(t *testing.T) {
 	in := inventory.Inventory{Resources: []inventory.Resource{
 		{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusUnmanaged},
 	}}
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if err != nil {
 		t.Fatalf("Mark: %v\ncalls: %#v", err, fake.calls)
 	}
@@ -649,7 +649,7 @@ func TestCleanRootPath(t *testing.T) {
 	in := inventory.Inventory{Resources: []inventory.Resource{
 		{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusManaged},
 	}}
-	got, err := managed.Mark(context.Background(), fake, dirty, in)
+	got, err := managed.Mark(context.Background(), fake, dirty, in, managed.Remote{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +690,7 @@ func TestMarkRejectsBadInput(t *testing.T) {
 			in := inventory.Inventory{Resources: []inventory.Resource{
 				{Type: "aws_vpc", ID: "vpc-sample", Managed: inventory.StatusManaged},
 			}}
-			got, err := managed.Mark(tc.ctx, tc.run, tc.root, in)
+			got, err := managed.Mark(tc.ctx, tc.run, tc.root, in, managed.Remote{})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("error %v, want %v", err, tc.want)
 			}
@@ -742,7 +742,7 @@ func TestUnreadErrorNamesEachUnit(t *testing.T) {
 			commandKey(root, "terragrunt", "show", "-json"):                             rootErr,
 		},
 	}
-	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{})
+	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{}, managed.Remote{})
 	var unread *managed.UnreadError
 	if !errors.As(err, &unread) {
 		t.Fatalf("error %v is not an UnreadError", err)
@@ -776,7 +776,7 @@ func TestFindFailureIsNotUnreadError(t *testing.T) {
 	fake := &fakeRunner{errs: map[string]error{
 		commandKey(root, "terragrunt", "find", "--json"): errors.New("find failed"),
 	}}
-	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{})
+	_, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{}, managed.Remote{})
 	if !errors.Is(err, managed.ErrStateUnread) {
 		t.Fatalf("error %v, want %v", err, managed.ErrStateUnread)
 	}
@@ -801,7 +801,7 @@ func TestGoogleResourcesMatchByType(t *testing.T) {
 		{Type: "google_firebase_project", ID: "projects/sample-project"},
 		{Type: "google_project_service", ID: "sample-project/run.googleapis.com"},
 	}}
-	got, err := managed.Mark(context.Background(), fake, root, in)
+	got, err := managed.Mark(context.Background(), fake, root, in, managed.Remote{})
 	if err != nil {
 		t.Fatal(err)
 	}

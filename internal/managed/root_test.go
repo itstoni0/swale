@@ -35,7 +35,7 @@ func markFiles(t *testing.T, find string, files map[string]string, resources ...
 		commandKey(root, "terragrunt", "find", "--json"):                              []byte(find),
 		commandKey(filepath.Join(root, "live", "app"), "terragrunt", "show", "-json"): []byte(`{"values":{}}`),
 	}}
-	got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{Resources: resources})
+	got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{Resources: resources}, managed.Remote{})
 	assertReadOnly(t, fake.calls)
 	return got.Resources, err
 }
@@ -77,7 +77,7 @@ func TestUnreadPlainRootIsNeverUnmanaged(t *testing.T) {
 		files map[string]string
 		want  string
 	}{
-		"remote backend":               {noUnits, map[string]string{"a/main.tf": remote}, "the state is remote"},
+		"remote backend":               {noUnits, map[string]string{"a/main.tf": remote}, "backend gcs: Swale reads only the remote state of an s3 backend or a cloud block"},
 		"remote backend beside a unit": {oneUnit, map[string]string{"a/main.tf": remote}, "backend gcs"},
 		"old local file":               {oneUnit, map[string]string{"a/main.tf": remote, "a/terraform.tfstate": rootStateJSON}, "backend gcs"},
 		"empty backend with a state":   {oneUnit, map[string]string{"a/main.tf": "terraform {\n  backend \"s3\" {}\n}\n", "a/terraform.tfstate": ""}, "backend s3"},
@@ -155,7 +155,7 @@ func TestFindRootsReportsAnUnreadableEntry(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
 			fake := &fakeRunner{out: map[string][]byte{commandKey(root, "terragrunt", "find", "--json"): []byte(find)}}
-			got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{Resources: []inventory.Resource{firebaseProject}})
+			got, err := managed.Mark(context.Background(), fake, root, inventory.Inventory{Resources: []inventory.Resource{firebaseProject}}, managed.Remote{})
 			if !errors.Is(err, managed.ErrStateUnread) || got.Resources[0].Managed != inventory.StatusUnknown {
 				t.Fatalf("Mark = %+v, %v", got.Resources, err)
 			}

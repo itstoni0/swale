@@ -8,6 +8,7 @@
 # One more fixture is a new VPC with no Name tag and with its default resources.
 # Each generated unit must plan only its import.
 # Two sample units keep their state in an S3 backend.
+# One plain Terraform root also keeps the state of two workspaces in that backend.
 # Swale reads that state only through a separate state profile.
 set -euo pipefail
 out="${1:?supply a new output directory}"
@@ -97,6 +98,43 @@ terraform {
 HCL
   (cd "$out/repo/live/$unit" && terragrunt init -input=false && terragrunt apply -auto-approve -input=false)
 done
+
+# The plain-root directory is a Terraform root without Terragrunt.
+# It has two workspaces, and each workspace manages one bucket.
+# The lock settings are in the backend block, so the check below also proves that the state read takes no lock.
+root="$out/repo/live/plain-root"
+mkdir -p "$root"
+cat >"$root/backend.tf" <<HCL
+terraform {
+  backend "s3" {
+    bucket                      = "$state_bucket"
+    key                         = "plain-root/terraform.tfstate"
+    region                      = "us-east-1"
+    use_lockfile                = true
+    dynamodb_table              = "$state_table"
+    use_path_style              = true
+    skip_credentials_validation = true
+    skip_requesting_account_id  = true
+  }
+}
+HCL
+cat >"$root/main.tf.json" <<'JSON'
+{
+  "terraform": {"required_providers": {"aws": {"source": "hashicorp/aws", "version": "6.75.0"}}},
+  "provider": {"aws": {"skip_credentials_validation": true, "skip_requesting_account_id": true}},
+  "resource": {"aws_s3_bucket": {"this": {"bucket": "swale-roundtrip-root-${terraform.workspace}"}}}
+}
+JSON
+(
+  cd "$root"
+  terraform init -input=false
+  terraform apply -auto-approve -input=false
+  terraform workspace new dev
+  terraform apply -auto-approve -input=false
+)
+rm -rf "$root/.terraform"
+# Terraform cannot load this module, so the scan fails when Swale runs Terraform with the code of the root.
+echo '{"module":{"absent":{"source":"./absent"}}}' >"$root/absent.tf.json"
 
 # The sample repository is a git repository, as in real use.
 # The commit holds the lock file that the setup wrote for the remote unit.
@@ -256,13 +294,16 @@ aws --endpoint-url "$endpoint" ecs create-service --cluster "$ecs_name" --servic
   --network-configuration "awsvpcConfiguration={subnets=[${zoned[0]}],assignPublicIp=DISABLED}" >/dev/null
 
 # Without a state profile, Swale gives Terragrunt no AWS credentials.
-# The scan must fail, name each S3 backend unit, and write nothing.
+# Swale also contacts no backend for the plain root.
+# The scan must fail, name each S3 backend unit and the plain root, and write nothing.
 if "$out/swale" discover -repo "$out/repo/live" -dir "$out" >/dev/null 2>"$out/discover-no-profile.err"; then
   echo "discover without a state profile did not fail." >&2
   exit 1
 fi
 cat "$out/discover-no-profile.err" >&2
-for want in "state could not be read for 2 units: remote, remote-dynamodb" "no -state-profile was given"; do
+for want in "state could not be read for 3 units: plain-root, remote, remote-dynamodb" \
+  "Terraform root plain-root: backend s3: remote state was not read: no -state-profile was given" \
+  "so Swale gave Terragrunt no AWS credentials"; do
   if ! grep -qF -- "$want" "$out/discover-no-profile.err"; then
     echo "discover without a state profile did not report: $want" >&2
     exit 1
@@ -308,10 +349,10 @@ if grep -qF .tflock "$out/state-after.txt"; then
   echo "The state read left a lock file." >&2
   exit 1
 fi
-for unit in "${remote_units[@]}"; do
+for unit in "${remote_units[@]}" root-default root-dev; do
   status="$("$out/swale" show -dir "$out" -id "aws_s3_bucket/swale-roundtrip-$unit" | jq -r '.resource.managed')"
   if [ "$status" != managed ]; then
-    echo "The bucket of the S3 backend unit $unit is $status, not managed." >&2
+    echo "The bucket swale-roundtrip-$unit is $status, not managed." >&2
     exit 1
   fi
 done
