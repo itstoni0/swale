@@ -124,6 +124,7 @@ jobs:
           command: plan
           working-directory: ${{ inputs.root }}
           plan-file: ${{ runner.temp }}/swale/comment.tfplan
+          arg-workspace: ${{ steps.plan.outputs.workspace }}
           upload-plan: "false"
           arg-lockfile: readonly
           tag-actor: never
@@ -176,6 +177,7 @@ jobs:
           service_account: ${{ inputs.google-apply-account }}
 
       - name: Check the plan again
+        id: verify
         env:
           BASE: ${{ github.event.before }}
         run: pipeline.sh verify
@@ -186,6 +188,7 @@ jobs:
           command: apply
           working-directory: ${{ inputs.root }}
           plan-file: ${{ runner.temp }}/swale/saved/change.tfplan
+          arg-workspace: ${{ steps.verify.outputs.workspace }}
           pr-number: ${{ steps.find.outputs.number }}
           arg-lockfile: readonly
           tag-actor: never

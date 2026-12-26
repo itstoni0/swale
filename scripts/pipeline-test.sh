@@ -115,6 +115,8 @@ harmless "the plan of the pull request passes again and Terraform applies it"
 expect pass "number=7" run find
 grep -qF "run download 42 " "$GH_FILES/calls"
 expect pass "Swale: pass" run verify
+# The plan and the check each give the workspace to the action.
+[[ "$(grep -cx "workspace=default" "$GITHUB_OUTPUT")" == 2 ]]
 terraform -chdir="$ROOT" apply -input=false "$WORK/saved/change.tfplan" >/dev/null
 [[ "$(terraform -chdir="$ROOT" show -json | jq -r '.values.root_module.resources[] | select(.name == "note") | .values.input')" == two ]]
 
