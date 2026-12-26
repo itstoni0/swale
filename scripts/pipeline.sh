@@ -28,6 +28,10 @@ init() {
   printf 'provider_installation {\n  direct {}\n}\n' >"$WORK/terraform.rc"
   export TF_CLI_CONFIG_FILE="$WORK/terraform.rc"
   terraform -chdir="$ROOT" init -input=false -lockfile=readonly
+  # The action always sets TF_WORKSPACE. A root with a cloud block refuses an empty value.
+  local workspace
+  workspace="$(terraform -chdir="$ROOT" workspace show)"
+  echo "workspace=$workspace" >>"$GITHUB_OUTPUT"
 }
 
 # check writes the verdict on the plan file $1 and gives the exit status of swale.
