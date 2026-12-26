@@ -57,6 +57,7 @@ func (e *UnreadError) Unwrap() []error {
 // Mark sets Managed on each resource in inv.
 // Mark reads Terragrunt units under root with Terragrunt.
 // Mark reads the local state file of each plain Terraform root under root with no command.
+// Mark reads the remote state of a plain Terraform root only when remote permits it.
 // Mark returns a new resource list.
 // Mark leaves inv unchanged.
 // A resource is managed when its ID or its ARN is in state.
@@ -65,7 +66,7 @@ func (e *UnreadError) Unwrap() []error {
 // A resource is unknown when it has no ID and no ARN.
 // A resource is unknown when a unit state could not be read and the resource did not match other state.
 // When a unit state could not be read, the error is an *UnreadError that names each such unit.
-func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory) (inventory.Inventory, error) {
+func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory, remote Remote) (inventory.Inventory, error) {
 	if run == nil {
 		return inv, fmt.Errorf("mark resources: %w", ErrNilRunner)
 	}
@@ -111,7 +112,7 @@ func Mark(ctx context.Context, run Runner, root string, inv inventory.Inventory)
 	}
 	var units, roots []string
 	for _, state := range states {
-		if err := state.read(known); err != nil {
+		if err := state.read(ctx, remote, known); err != nil {
 			unread = errors.Join(unread, fmt.Errorf("read state of Terraform root %s: %w", state.root, err))
 			units, roots = append(units, state.root), append(roots, state.root)
 		}

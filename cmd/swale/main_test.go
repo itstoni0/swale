@@ -373,6 +373,59 @@ func TestStateProfileFlag(t *testing.T) {
 	}
 }
 
+// TestStateOfPlainRoots makes sure that each flag reaches the state read of a plain Terraform root.
+func TestStateOfPlainRoots(t *testing.T) {
+	repo := t.TempDir()
+	fakeTerragrunt(t, repo)
+	// The false terraform command gives a state only with the setting that belongs to the backend.
+	script := `#!/bin/sh
+case "$1" in
+workspace) echo '* default' ;;
+state)
+  grep -q '"s3"' main.tf.json && id="s3-${AWS_PROFILE-}" || id="cloud-${TF_TOKEN_app_terraform_io-}"
+  echo '{"version":4,"lineage":"x","resources":[{"mode":"managed","type":"aws_subnet","instances":[{"attributes":{"id":"'"$id"'"}}]}]}' ;;
+esac
+`
+	for name, text := range map[string]string{
+		"terraform":     script,
+		"s3/main.tf":    "terraform {\n  backend \"s3\" {\n    bucket = \"sample\"\n    key = \"x\"\n    region = \"us-east-1\"\n  }\n}\n",
+		"cloud/main.tf": "terraform {\n  cloud {\n    organization = \"sample\"\n    workspaces {\n      name = \"x\"\n    }\n  }\n}\n",
+	} {
+		path := filepath.Join(repo, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o700), os.WriteFile(path, []byte(text), 0o700)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("TF_TOKEN_app_terraform_io", "sample")
+	inv := inventory.Inventory{Resources: []inventory.Resource{{Type: "aws_subnet", ID: "s3-state-reader"}, {Type: "aws_subnet", ID: "cloud-sample"}}}
+
+	_, err := workspace{repo: repo}.mark(t.Context(), inv)
+	for _, want := range []string{"root s3: backend s3: remote state was not read: no -state-profile was given", "root cloud: backend cloud: remote state was not read: no -state-host was given"} {
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "Terragrunt") {
+			t.Fatalf("error = %v, want %q", err, want)
+		}
+	}
+	got, err := workspace{repo: repo, stateProfile: "state-reader", stateHost: "app.terraform.io"}.mark(t.Context(), inv)
+	if err != nil || got.Resources[0].Managed != inventory.StatusManaged || got.Resources[1].Managed != inventory.StatusManaged {
+		t.Fatalf("mark = %+v, %v", got.Resources, err)
+	}
+}
+
+func TestStateHostFlag(t *testing.T) {
+	t.Setenv("TF_TOKEN_app_terraform_io", "")
+	for _, op := range []string{"discover", "watch", "mcp"} {
+		if err := run(t.Context(), []string{op, "-dir", t.TempDir(), "-state-host", "https://app.terraform.io"}, io.Discard); !errors.Is(err, managed.ErrInvalidHost) {
+			t.Fatalf("%s with an invalid state host = %v", op, err)
+		}
+		if err := run(t.Context(), []string{op, "-dir", t.TempDir(), "-state-host", "app.terraform.io"}, io.Discard); !errors.Is(err, managed.ErrNoToken) {
+			t.Fatalf("%s with no token = %v", op, err)
+		}
+	}
+	if err := run(t.Context(), []string{"report", "-state-host", "app.terraform.io"}, io.Discard); err == nil || !strings.Contains(err.Error(), "state-host") {
+		t.Fatalf("report accepted -state-host: %v", err)
+	}
+}
+
 // repoDigest returns one line for each entry under root, with the mode, the modification time, and the content.
 func repoDigest(t *testing.T, root string) []string {
 	t.Helper()

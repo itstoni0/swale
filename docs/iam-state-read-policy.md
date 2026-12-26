@@ -17,14 +17,15 @@ Give the profile name with `-state-profile` on `swale discover`, `swale watch`, 
 swale discover -repo /path/to/terragrunt/repo -dir "$work" -state-profile swale-state
 ```
 
-Swale runs only these commands in the repository:
+Swale runs only these commands in its private copy of the repository:
 
 - `terragrunt find --json`
 - `terragrunt show -json` and `terraform show -json`
 - `terragrunt state pull` and `terraform state pull`
 
+For the [remote state of a plain Terraform root](#remote-state-of-a-plain-terraform-root), Swale also runs `terraform workspace list` and one fixed form of `terraform init`.
 Swale refuses every other command.
-Only `show -json` and `state pull` get the state profile.
+Only the commands that read state get the state profile.
 `terragrunt find --json` gets no AWS credentials.
 
 The command environment holds `AWS_PROFILE` with the profile name.
@@ -49,7 +50,7 @@ The error names each unit that Swale could not read, and it tells that remote st
 
 The repository can also hold Terraform roots that do not use Terragrunt.
 Swale reads the local state file of such a root as a file, and it runs no Terraform command there.
-The state read thus needs no `terraform init`.
+The read of a local state thus needs no `terraform init`.
 
 A directory is a plain Terraform root when one of these is true:
 
@@ -62,15 +63,90 @@ A directory is a plain Terraform root when one of these is true:
 Swale reads the file at the `path` of a `local` backend, or else `terraform.tfstate`.
 The file must be in the `-repo` path.
 
-Swale does not read the remote state of a plain Terraform root, also with a state profile.
 When Swale cannot read the state of a root, the scan fails, writes nothing, and names the root.
-This occurs for a remote backend, for a root with no state file, and for a file that is not a state of version 4.
+This occurs for a remote state without its setting, for a root with no state, and for a file that is not a state of version 4.
+It also occurs for a directory with more than one `backend` block or `cloud` block.
 To scan without that root, give a `-repo` path that does not hold it.
 
 In a repository with a Terragrunt unit, a directory with an empty `backend` block or with only a `provider` block looks the same as a module.
 Swale does not report such a directory.
 When it is a root and its state is not in the repository, Swale marks its resources as unmanaged.
 Terragrunt must be on the PATH also when the repository holds only plain Terraform roots.
+
+## Remote state of a plain Terraform root
+
+Swale reads the remote state of an `s3` backend or of a `cloud` block with a workspace name.
+A different backend makes the scan fail, and the error names the root and the backend.
+Each of the two needs its own setting.
+Without the setting, Swale contacts no backend, and the error names the missing setting.
+
+| Block | Setting | Credential |
+| --- | --- | --- |
+| `backend "s3"` | `-state-profile PROFILE` | The AWS profile |
+| `cloud` | `-state-host HOST` | The token in the environment variable `TF_TOKEN_` and the host name |
+
+Swale does not run Terraform with the code of the root.
+Swale makes an empty temporary directory and writes a configuration with only the backend or the `cloud` block.
+Swale then runs `terraform init` and `terraform state pull` in that directory, and it removes the directory after the read.
+Terraform must be on the PATH.
+No provider, module, or data source of the repository runs.
+`terraform init` also cannot install a provider that the state names, because its plugin directory is empty.
+
+Swale accepts only literal values.
+A missing setting, a variable, a template, or a function call makes the scan fail.
+Swale does not read a `-backend-config` file or a variable file.
+
+### An s3 backend
+
+Give the same `-state-profile` as for a Terragrunt unit.
+The policy is the same as for a Terragrunt unit, but Swale makes no DynamoDB call.
+
+Swale handles the settings of the block as follows:
+
+- Terraform gets `bucket`, `key`, `region`, and `workspace_key_prefix`, after Swale checks each value.
+- Swale ignores `acl`, `dynamodb_table`, `encrypt`, `force_path_style`, `kms_key_id`, `skip_credentials_validation`, `skip_metadata_api_check`, `skip_region_validation`, `skip_requesting_account_id`, `skip_s3_checksum`, `use_lockfile`, and `use_path_style`.
+  They do not change which object Swale reads.
+  Without a lock setting, Terraform cannot lock the state.
+- Swale refuses each other setting.
+  Examples are `access_key`, `profile`, `assume_role`, `endpoints`, and `https_proxy`.
+  The repository can thus not select a credential or a different host.
+  Put these settings in the state profile and remove them from the block, or scan a path without that root.
+
+Swale reads the state of each workspace, not only of the default workspace.
+Swale does not select a workspace, because Terraform writes an empty state when the selected workspace does not exist.
+Swale reads the object of each workspace by its key.
+The principal must have `s3:ListBucket`, also for prefixes below the `workspace_key_prefix`.
+Without this permission the scan fails, because Swale could miss a workspace.
+
+### A cloud block
+
+Set the token in the environment, and name the host that can get it.
+
+```sh
+export TF_TOKEN_app_terraform_io="$(cat /path/to/token)"
+swale discover -repo /path/to/terraform/repo -dir "$work" -state-host app.terraform.io
+```
+
+HCP Terraform has the host `app.terraform.io`, and this is also the host of a `cloud` block without a `hostname`.
+For a different host, use its name in `-state-host`.
+In the name of the variable, write `_` for each dot and `__` for each hyphen, as Terraform does.
+Swale reads the token only from this variable and not from the file of `terraform login`.
+
+The block must have an `organization` and a `workspaces` block with a `name`.
+It can also have a `hostname`, and the `workspaces` block can have a `project`, which Swale ignores.
+Swale refuses each other setting, for example `token` or `tags`.
+When the block names a host that is not the host in `-state-host`, the scan fails before Terraform runs.
+The token thus goes only to the host that you name, and to the download address that this host gives for the state.
+
+Terraform creates a workspace that does not exist, also for `terraform state pull`.
+To prevent this, Terraform calls the API through a gateway in the Swale process.
+The gateway listens on a loopback port only during the read, and it passes only GET calls to the host.
+When the workspace does not exist, the scan fails and no workspace is created.
+Terraform gets the address of the gateway in a CLI configuration file that Swale writes, so it does not read your CLI configuration.
+
+A token of a user or of a pipeline can usually write state.
+Use a team token with only read access to the workspaces and their state when your plan permits it.
+The discovery credentials do not go to Terraform, and Swale stores no token.
 
 ## No backend bootstrap, no lock, no state write
 
@@ -90,6 +166,7 @@ IAM thus refuses a write also if a future Terraform or Terragrunt release tries 
 The `roundtrip` CI job checks this with Terraform 1.13.5 and Terragrunt 1.2.4 against AWS Emulator.
 The job removes the local Terraform data of each S3 backend unit before the scan.
 The scan thus also runs the automatic `terraform init`, as in a new clone.
+The sample repository also has a plain Terraform root with two workspaces in the same backend.
 After the scan, the job compares the state objects, the lock table items, and the bucket list with the values before the scan.
 They must not change, and no `.tflock` object can exist.
 
@@ -122,6 +199,10 @@ The `roundtrip` CI job makes the sample repository a git repository.
 One S3 backend unit has a lock file, and the other S3 backend unit has no lock file.
 After each scan, `git status --porcelain --untracked-files=all --ignored` in the sample repository must be empty.
 The lock file must stay byte for byte the same, and `TMPDIR` must be empty.
+
+The `remote-state` CI job runs Terraform 1.13.5 against a false HCP Terraform and a false S3 on a loopback address.
+The job makes sure that Terraform makes only GET and HEAD calls.
+No CI job uses a real HCP Terraform workspace.
 
 ## AWS calls
 
@@ -168,6 +249,7 @@ Otherwise remove the `StateDigestRead` statement.
 }
 ```
 
+The `StateDigestRead` statement is only for Terragrunt units.
 The policy does not allow `s3:PutObject`, `s3:DeleteObject`, `dynamodb:PutItem`, `dynamodb:DeleteItem`, `s3:CreateBucket`, or `dynamodb:CreateTable`.
 
 When the state bucket uses SSE-KMS with a customer managed key, the principal also needs `kms:Decrypt` on that key.

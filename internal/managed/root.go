@@ -1,6 +1,7 @@
 package managed
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,111 +19,26 @@ const stateName = "terraform.tfstate"
 
 // These errors tell why Mark could not read the state of a plain Terraform root.
 var (
-	errRemoteState  = errors.New("the state is remote, and Swale reads only the local state of a plain Terraform root")
 	errStatePath    = errors.New("the local state path leaves the repository")
 	errStateFormat  = errors.New("the file is not a Terraform state of version 4")
 	errStateMissing = errors.New("no local state file exists")
 )
 
-// These expressions find the blocks that make a directory a Terraform root.
-// A block starts on its own line, because HCL needs a new line before a nested block.
+// These expressions find the other parts of a Terraform root.
 var (
-	comment        = regexp.MustCompile(`(?ms)^[ \t]*(?:#[^\n]*|//[^\n]*|/\*.*?\*/)`)
-	lineEnd        = regexp.MustCompile(`(?:#|//)[^\n]*`)
-	terraformBlock = regexp.MustCompile(`(?m)^[ \t]*terraform[ \t]*\{`)
-	backendBlock   = regexp.MustCompile(`(?m)^[ \t]*backend(?:[ \t]+"?|")([A-Za-z0-9_-]+)"?[ \t]*\{([^}]*)\}`)
-	cloudBlock     = regexp.MustCompile(`(?m)^[ \t]*cloud[ \t]*\{`)
-	providerBlock  = regexp.MustCompile(`(?m)^[ \t]*provider(?:[ \t]+"?|")[A-Za-z0-9_-]+"?[ \t]*\{`)
-	localPath      = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=[ \t]*"([^"]*)"`)
+	comment       = regexp.MustCompile(`(?ms)^[ \t]*(?:#[^\n]*|//[^\n]*|/\*.*?\*/)`)
+	providerBlock = regexp.MustCompile(`(?m)^[ \t]*provider(?:[ \t]+"?|")[A-Za-z0-9_-]+"?[ \t]*\{`)
 )
-
-// backend is the backend or the cloud block of one directory.
-// partial tells that the block has no setting, so that Terragrunt or a command gives the settings.
-// path is the path of a local state file. It is empty when the block does not set it.
-type backend struct {
-	kind    string
-	partial bool
-	path    string
-}
-
-// hclBackend returns the backend in HCL text without comment lines, or nil.
-func hclBackend(text string) *backend {
-	for _, start := range terraformBlock.FindAllStringIndex(text, -1) {
-		block := text[start[1]:]
-		depth := 1
-		end := strings.IndexFunc(block, func(r rune) bool {
-			switch r {
-			case '{':
-				depth++
-			case '}':
-				depth--
-			}
-			return depth == 0
-		})
-		if end >= 0 {
-			block = block[:end]
-		}
-		if cloudBlock.MatchString(block) {
-			return &backend{kind: "cloud"}
-		}
-		if found := backendBlock.FindStringSubmatch(block); found != nil {
-			out := &backend{kind: found[1], partial: strings.TrimSpace(lineEnd.ReplaceAllString(found[2], "")) == ""}
-			if path := localPath.FindStringSubmatch(found[2]); path != nil {
-				out.path = path[1]
-			}
-			return out
-		}
-	}
-	return nil
-}
-
-// jsonBackend returns the backend in a Terraform JSON file, or nil.
-func jsonBackend(data []byte) (*backend, error) {
-	var doc map[string]any
-	if json.Unmarshal(data, &doc) != nil {
-		return nil, errors.New("a Terraform JSON file is not valid")
-	}
-	for _, block := range objects(doc["terraform"]) {
-		if _, ok := block["cloud"]; ok {
-			return &backend{kind: "cloud"}, nil
-		}
-		for _, kinds := range objects(block["backend"]) {
-			for kind, body := range kinds {
-				out := &backend{kind: kind, partial: true}
-				for _, settings := range objects(body) {
-					out.partial = len(settings) == 0
-					out.path, _ = settings["path"].(string)
-				}
-				return out, nil
-			}
-		}
-	}
-	return nil, nil
-}
-
-// objects returns the JSON objects in value.
-// Terraform JSON accepts one object or a list of objects for a block.
-func objects(value any) []map[string]any {
-	list, ok := value.([]any)
-	if !ok {
-		list = []any{value}
-	}
-	var out []map[string]any
-	for _, item := range list {
-		if object, ok := item.(map[string]any); ok {
-			out = append(out, object)
-		}
-	}
-	return out
-}
 
 // rootState is the state of one plain Terraform root.
 // root is the path of the root relative to the repository, with slashes.
-// file is the state file. It is empty when err tells why there is none.
+// remote is the backend of a remote state. It is nil when the state is local.
+// file is the local state file. It is empty when the state is remote or when err tells why there is none.
 type rootState struct {
-	root string
-	file string
-	err  error
+	root   string
+	file   string
+	remote *backend
+	err    error
 }
 
 // findStates returns the state of each plain Terraform root under repo.
@@ -169,7 +85,7 @@ func stateOf(repo, dir string, plain bool) (rootState, bool, error) {
 		return rootState{}, false, err
 	}
 	var code strings.Builder
-	var found *backend
+	var found []backend
 	hasCode, hasState := false, false
 	for _, entry := range entries {
 		name := entry.Name()
@@ -188,30 +104,35 @@ func stateOf(repo, dir string, plain bool) (rootState, bool, error) {
 			code.WriteByte('\n')
 			continue
 		}
-		block, err := jsonBackend(data)
+		blocks, err := jsonBackends(data)
 		if err != nil {
 			return rootState{err: err}, plain, nil
 		}
-		if block != nil {
-			found = block
-		}
+		found = append(found, blocks...)
 	}
-	if block := hclBackend(code.String()); block != nil {
-		found = block
-	}
+	found = append(found, hclBackends(code.String())...)
 
 	file := filepath.Join(dir, stateName)
-	switch {
-	case found == nil:
+	switch len(found) {
+	case 0:
 		root := hasState || plain && hasCode && (dir == repo || providerBlock.MatchString(code.String()))
 		return rootState{file: file}, root, nil
-	case found.partial && !plain && !hasState:
+	case 1:
+	default:
+		return rootState{err: errManyBackends}, true, nil
+	}
+	block := found[0]
+	switch {
+	case block.partial() && !plain && !hasState:
 		return rootState{}, false, nil
-	case found.kind != "local":
-		return rootState{err: fmt.Errorf("%w: backend %s", errRemoteState, found.kind)}, true, nil
-	case found.path != "":
-		file = filepath.Join(dir, found.path)
-		if filepath.IsAbs(found.path) || !strings.HasPrefix(file, repo+string(filepath.Separator)) {
+	case block.kind != "local":
+		return rootState{remote: &block}, true, nil
+	case block.err != nil:
+		return rootState{err: fmt.Errorf("backend local: %w", block.err)}, true, nil
+	}
+	if path, ok := block.settings["path"].(string); ok {
+		file = filepath.Join(dir, path)
+		if filepath.IsAbs(path) || !strings.HasPrefix(file, repo+string(filepath.Separator)) {
 			return rootState{err: errStatePath}, true, nil
 		}
 	}
@@ -231,10 +152,20 @@ type stateFile struct {
 }
 
 // read adds the identity of each managed resource in the state to known.
-// No error holds a part of the state, because state can hold a secret.
-func (s rootState) read(known map[string]struct{}) error {
+// remote gives the settings that permit the read of a remote state.
+func (s rootState) read(ctx context.Context, remote Remote, known map[string]struct{}) error {
 	if s.err != nil {
 		return s.err
+	}
+	if s.remote != nil {
+		states, err := remote.read(ctx, *s.remote)
+		for _, data := range states {
+			err = errors.Join(err, addState(known, data))
+		}
+		if err != nil {
+			return fmt.Errorf("backend %s: %w", s.remote.kind, err)
+		}
+		return nil
 	}
 	data, err := os.ReadFile(s.file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -243,6 +174,12 @@ func (s rootState) read(known map[string]struct{}) error {
 	if err != nil {
 		return err
 	}
+	return addState(known, data)
+}
+
+// addState adds the identity of each managed resource in the state file data to known.
+// No error holds a part of the state, because state can hold a secret.
+func addState(known map[string]struct{}, data []byte) error {
 	// An encrypted state of OpenTofu has no resources field.
 	var state stateFile
 	if json.Unmarshal(data, &state) != nil || state.Version != 4 || state.Resources == nil {

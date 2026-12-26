@@ -68,6 +68,8 @@ HCP Terraform then stores the state, and Terraform runs in GitHub Actions.
 Save a token as the repository secret that the example uses.
 
 This token can read and write the state, and the plan job has the same token.
+`swale discover` can read this state.
+Refer to [Remote state of a plain Terraform root](iam-state-read-policy.md#remote-state-of-a-plain-terraform-root).
 The state can hold secret values.
 
 ### Identity in Google Cloud
