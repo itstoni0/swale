@@ -28,13 +28,13 @@ var secretInputs = map[string]struct{}{
 var (
 	secretComments = []string{
 		"This input is a secret.",
-		"The unit uses a placeholder.",
-		"Replace the placeholder before you apply the unit.",
+		"This file uses a placeholder.",
+		"Replace the placeholder before you apply this root.",
 	}
 	redactedComments = []string{
 		"The inventory redacts this value.",
-		"The unit uses a placeholder.",
-		"Replace the placeholder before you apply the unit.",
+		"This file uses a placeholder.",
+		"Replace the placeholder before you apply this root.",
 	}
 )
 
@@ -640,5 +640,5 @@ func placeholderAttr(name string, comments []string, list bool) attrValue {
 }
 
 func convertErr(res inventory.Resource, inputName, reason string) error {
-	return fmt.Errorf("generate units: %s %s: input %s: %w: %s", res.Type, res.ID, inputName, ErrConvert, reason)
+	return fmt.Errorf("generate roots: %s %s: input %s: %w: %s", res.Type, res.ID, inputName, ErrConvert, reason)
 }

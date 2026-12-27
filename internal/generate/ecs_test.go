@@ -110,7 +110,7 @@ func TestECSClusterValuesRefuseBadText(t *testing.T) {
 func TestClusterImportsCapacityProviders(t *testing.T) {
 	text := writeOne(t, moduleDefaultResource(ecs.TypeCluster))
 	for _, address := range []string{"aws_ecs_cluster.this[0]", "aws_ecs_cluster_capacity_providers.this[0]"} {
-		if !hasAssign(text, "to", address+" id = \"demo\"") {
+		if !hasAssign(text, "to", "module.ecs_cluster-demo."+address+" id = \"demo\"") {
 			t.Fatalf("unit does not import %s with id demo\n%s", address, text)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -94,25 +95,24 @@ func TestGoldenNetworkIsAStack(t *testing.T) {
 	if !reflect.DeepEqual(report.Stacks, []string{"stack-vpc-vpc-0abc1111"}) {
 		t.Fatalf("stacks = %#v", report.Stacks)
 	}
-	stack := readOut(t, dir, "stack-vpc-vpc-0abc1111/terragrunt.stack.hcl")
-	if !strings.Contains(stack, `unit "security_group-sg-0abc3333"`) || !strings.Contains(stack, `unit "subnet-subnet-0abc2222"`) || !strings.Contains(stack, `unit "vpc-vpc-0abc1111"`) {
-		t.Fatalf("stack file:\n%s", stack)
+	if !reflect.DeepEqual(report.Roots, report.Stacks) || len(report.Files) != 5 {
+		t.Fatalf("report = %#v", report)
 	}
-	vpc := readOut(t, dir, "stack-vpc-vpc-0abc1111/vpc-vpc-0abc1111/terragrunt.hcl")
+	vpc := readOut(t, dir, "stack-vpc-vpc-0abc1111/vpc-vpc-0abc1111.tf")
 	if !strings.Contains(vpc, "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0") {
 		t.Fatalf("vpc source:\n%s", vpc)
 	}
-	if !strings.Contains(vpc, "to = aws_vpc.this[0]") || !strings.Contains(vpc, `id = "vpc-0abc1111"`) {
+	if !strings.Contains(vpc, "to = module.vpc-vpc-0abc1111.aws_vpc.this[0]") || !strings.Contains(vpc, `id = "vpc-0abc1111"`) {
 		t.Fatalf("vpc import:\n%s", vpc)
 	}
 	if strings.Contains(vpc, "res"+"ource ") {
 		t.Fatalf("vpc unit contains a resource block:\n%s", vpc)
 	}
-	subnet := readOut(t, dir, "stack-vpc-vpc-0abc1111/subnet-subnet-0abc2222/terragrunt.hcl")
+	subnet := readOut(t, dir, "stack-vpc-vpc-0abc1111/subnet-subnet-0abc2222.tf")
 	if strings.Contains(subnet, "git::") || !strings.Contains(subnet, "aws_subnet") || !strings.Contains(subnet, `id = "subnet-0abc2222"`) {
 		t.Fatalf("subnet unit:\n%s", subnet)
 	}
-	group := readOut(t, dir, "stack-vpc-vpc-0abc1111/security_group-sg-0abc3333/terragrunt.hcl")
+	group := readOut(t, dir, "stack-vpc-vpc-0abc1111/security_group-sg-0abc3333.tf")
 	if !hasAssign(group, "use_name_prefix", "false") || !strings.Contains(group, "vpc-0abc1111") {
 		t.Fatalf("security group unit:\n%s", group)
 	}
@@ -126,7 +126,7 @@ func TestRefusesToOverwrite(t *testing.T) {
 	inv := inventory.Inventory{Resources: []inventory.Resource{bucketResource(), roleResource()}}
 	// iam_role-app sorts before s3_bucket-logs.
 	// The existing file is the first file Write opens.
-	kept := filepath.Join(dir, "iam_role-app", "terragrunt.hcl")
+	kept := filepath.Join(dir, "iam_role-app", "main.tf")
 	if err := os.MkdirAll(filepath.Dir(kept), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestRefusesToOverwrite(t *testing.T) {
 	if string(text) != "keep\n" {
 		t.Fatalf("existing file = %q", text)
 	}
-	bucketPath := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	bucketPath := filepath.Join(dir, "s3_bucket-logs", "main.tf")
 	if _, statErr := os.Stat(bucketPath); !os.IsNotExist(statErr) {
 		t.Fatalf("bucket file stat = %v", statErr)
 	}
@@ -158,7 +158,7 @@ func TestSecondWriteRefuses(t *testing.T) {
 	if _, err := generate.Write(dir, bucketInventory(), catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	path := filepath.Join(dir, "s3_bucket-logs", "main.tf")
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -300,11 +300,11 @@ func TestManagedTargetStaysOutOfTheStack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if len(report.Stacks) != 0 || len(report.Units) != 1 {
+	if len(report.Stacks) != 0 || len(report.Roots) != 1 {
 		t.Fatalf("report = %#v", report)
 	}
-	if report.Units[0] != "subnet-subnet-1/terragrunt.hcl" {
-		t.Fatalf("unit = %s", report.Units[0])
+	if report.Roots[0] != "subnet-subnet-1" {
+		t.Fatalf("root = %s", report.Roots[0])
 	}
 }
 
@@ -381,16 +381,15 @@ func TestNameCollisionAndSanitize(t *testing.T) {
 	// IDs sort as ///, A//B, a-b, a/b, self.
 	// A//B, a-b, and a/b share one sanitized base.
 	// The suffix follows that ID order.
-	// The report sorts the paths after that.
 	want := []string{
-		"s3_bucket-a-b-2/terragrunt.hcl",
-		"s3_bucket-a-b-3/terragrunt.hcl",
-		"s3_bucket-a-b/terragrunt.hcl",
-		"s3_bucket-resource/terragrunt.hcl",
-		"s3_bucket-self/terragrunt.hcl",
+		"s3_bucket-a-b",
+		"s3_bucket-a-b-2",
+		"s3_bucket-a-b-3",
+		"s3_bucket-resource",
+		"s3_bucket-self",
 	}
-	if !reflect.DeepEqual(report.Units, want) {
-		t.Fatalf("units = %#v, want %#v", report.Units, want)
+	if !reflect.DeepEqual(report.Roots, want) {
+		t.Fatalf("roots = %#v, want %#v", report.Roots, want)
 	}
 }
 
@@ -409,7 +408,7 @@ func TestTypedConversion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	service := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+	service := readOut(t, dir, "ecs_service-web-api/main.tf")
 	for _, needle := range []string{
 		`= "api"`,
 		"desired_count",
@@ -437,15 +436,15 @@ func TestTypedConversion(t *testing.T) {
 	if !reflect.DeepEqual(names, wantUnmapped) {
 		t.Fatalf("service unmapped = %#v", names)
 	}
-	facing := readOut(t, dir, "lb-web/terragrunt.hcl")
+	facing := readOut(t, dir, "lb-web/main.tf")
 	if !strings.Contains(facing, "internal") || !strings.Contains(facing, "= false") || !strings.Contains(facing, `["sg-8", "sg-9"]`) {
 		t.Fatalf("load balancer:\n%s", facing)
 	}
-	internal := readOut(t, dir, "lb-internal-web/terragrunt.hcl")
+	internal := readOut(t, dir, "lb-internal-web/main.tf")
 	if !strings.Contains(internal, "internal") || !strings.Contains(internal, "= true") {
 		t.Fatalf("internal load balancer:\n%s", internal)
 	}
-	db := readOut(t, dir, "db_instance-db-1/terragrunt.hcl")
+	db := readOut(t, dir, "db_instance-db-1/main.tf")
 	for _, needle := range []string{
 		"allocated_storage",
 		"= 20",
@@ -474,8 +473,8 @@ func TestTypedConversion(t *testing.T) {
 	if !hasAssign(db, "manage_master_user_password", "false") {
 		t.Fatalf("db unit does not turn off the managed password input\n%s", db)
 	}
-	group := readOut(t, dir, "db_subnet_group-db-subnets/terragrunt.hcl")
-	if !strings.Contains(group, "use_name_prefix = false") || !strings.Contains(group, `["subnet-a", "subnet-b"]`) {
+	group := readOut(t, dir, "db_subnet_group-db-subnets/main.tf")
+	if !hasAssign(group, "name", `"db-subnets"`) || !strings.Contains(group, `["subnet-a", "subnet-b"]`) {
 		t.Fatalf("db subnet group:\n%s", group)
 	}
 }
@@ -533,11 +532,11 @@ func TestSuspendedVersioningAndDisabledFlag(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{bucket, service}}, catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	gotBucket := readOut(t, dir, "s3_bucket-logs/terragrunt.hcl")
+	gotBucket := readOut(t, dir, "s3_bucket-logs/main.tf")
 	if !hasAssign(gotBucket, "versioning", `{ mfa_delete = "Disabled", status = "Suspended" }`) || !hasAssign(gotBucket, "block_public_acls", "false") {
 		t.Fatalf("bucket:\n%s", gotBucket)
 	}
-	gotService := readOut(t, dir, "ecs_service-cluster-web/terragrunt.hcl")
+	gotService := readOut(t, dir, "ecs_service-cluster-web/main.tf")
 	if !strings.Contains(gotService, "= false") || !strings.Contains(gotService, "= 0") || !strings.Contains(gotService, `= "web"`) {
 		t.Fatalf("service:\n%s", gotService)
 	}
@@ -552,7 +551,7 @@ func TestNestedServiceName(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "ecs_service-a-b-c/terragrunt.hcl")
+	text := readOut(t, dir, "ecs_service-a-b-c/main.tf")
 	if !strings.Contains(text, `= "c"`) {
 		t.Fatalf("service:\n%s", text)
 	}
@@ -595,7 +594,7 @@ func TestSecretsUsePlaceholders(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, mapping); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "s3_bucket-cluster-logs/terragrunt.hcl")
+	text := readOut(t, dir, "s3_bucket-cluster-logs/main.tf")
 	if strings.Contains(text, secretValue) || strings.Contains(text, inventory.Redacted) {
 		t.Fatalf("secret text leaked\n%s", text)
 	}
@@ -667,17 +666,15 @@ func TestQuotedTextAndGitSource(t *testing.T) {
 		},
 	}
 	res.ARN = ""
-	res.Account = ""
-	res.Region = ""
 	dir := t.TempDir()
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, mapping); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "s3_bucket-logs/terragrunt.hcl")
+	text := readOut(t, dir, "s3_bucket-logs/main.tf")
 	if !strings.Contains(text, "git::git@example.com:team/bucket.git?ref=v1.2.3") {
 		t.Fatalf("source:\n%s", text)
 	}
-	if strings.Contains(text, "git::git::") || strings.Contains(text, "versioning") || strings.Contains(text, "bucket_arn") || strings.Contains(text, "account_id") || strings.Contains(text, "region") {
+	if strings.Contains(text, "git::git::") || strings.Contains(text, "versioning") || strings.Contains(text, "bucket_arn") {
 		t.Fatalf("omitted input was written\n%s", text)
 	}
 	for _, needle := range []string{`\"hi\"`, `\n`, `$${a}`, `%%{b}`, `\\`, `\r`, `\t`, `\u0001`, `"cost-center"`, `"1bad"`} {
@@ -692,7 +689,7 @@ func TestQuotedTextAndGitSource(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, mapping); err != nil {
 		t.Fatal(err)
 	}
-	text = readOut(t, dir, "s3_bucket-logs/terragrunt.hcl")
+	text = readOut(t, dir, "s3_bucket-logs/main.tf")
 	if !strings.Contains(text, `bucket_arn = "arn:aws:s3:::logs"`) || !strings.Contains(text, `account_id = "111122223333"`) || !strings.Contains(text, `"us-east-1"`) {
 		t.Fatalf("identity inputs:\n%s", text)
 	}
@@ -723,7 +720,7 @@ func TestIndexSuffixList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "iam_role-app/terragrunt.hcl")
+	text := readOut(t, dir, "iam_role-app/main.tf")
 	if !strings.Contains(text, `policy_arns = ["arn:aws:iam::111122223333:policy/a", "arn:aws:iam::111122223333:policy/b"]`) {
 		t.Fatalf("policies:\n%s", text)
 	}
@@ -747,8 +744,8 @@ func TestRawAddressWithIndex(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, mapping); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "subnet-subnet-1/terragrunt.hcl")
-	if !strings.Contains(text, "to = aws_subnet.this[0]") || strings.Contains(text, "git::") {
+	text := readOut(t, dir, "subnet-subnet-1/main.tf")
+	if !strings.Contains(text, "to = aws_subnet.subnet-subnet-1[0]") || strings.Contains(text, "git::") {
 		t.Fatalf("raw unit:\n%s", text)
 	}
 }
@@ -776,12 +773,12 @@ func TestEveryPublicEntry(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", resourceType, err)
 		}
-		if len(report.Files) != 1 {
+		if len(report.Files) != 2 {
 			t.Fatalf("%s files = %#v", resourceType, report.Files)
 		}
 		text := readOut(t, dir, report.Files[0])
 		if entry.Source == "" {
-			if strings.Contains(text, "git::") || !strings.Contains(text, "to = "+entry.Address) {
+			if strings.Contains(text, "git::") || !strings.Contains(text, "to = "+resourceType+".") {
 				t.Fatalf("%s raw unit:\n%s", resourceType, text)
 			}
 			continue
@@ -819,7 +816,7 @@ func TestSecretTagsAndSecretLinkList(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, mapping); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "subnet-subnet-1/terragrunt.hcl")
+	text := readOut(t, dir, "subnet-subnet-1/main.tf")
 	if strings.Contains(text, "hidden-name") || strings.Contains(text, "vpc-secret") {
 		t.Fatalf("secret value leaked\n%s", text)
 	}
@@ -850,19 +847,19 @@ func TestImportIDUsesARN(t *testing.T) {
 			typ: alb.TypeLoadBalancer,
 			id:  "web",
 			arn: "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/web/50dc6c495c0c9188",
-			rel: "lb-web/terragrunt.hcl",
+			rel: "lb-web/main.tf",
 		},
 		{
 			typ: alb.TypeTargetGroup,
 			id:  "web",
 			arn: "arn:aws:elasticloadbalancing:us-east-1:111122223333:targetgroup/web/50dc6c495c0c9188",
-			rel: "lb_target_group-web/terragrunt.hcl",
+			rel: "lb_target_group-web/main.tf",
 		},
 		{
 			typ: ecs.TypeTaskDefinition,
 			id:  "web:2",
 			arn: "arn:aws:ecs:us-east-1:111122223333:task-definition/web:2",
-			rel: "ecs_task_definition-web-2/terragrunt.hcl",
+			rel: "ecs_task_definition-web-2/main.tf",
 		},
 	}
 	for _, test := range tests {
@@ -921,7 +918,7 @@ func TestListenerImportIDStaysTheResourceID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Files) != 1 {
+	if len(report.Files) != 2 {
 		t.Fatalf("files = %#v", report.Files)
 	}
 	text := readOut(t, dir, report.Files[0])
@@ -942,7 +939,7 @@ func TestECSServiceKeepsTheExistingTaskDefinition(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+	text := readOut(t, dir, "ecs_service-web-api/main.tf")
 	for _, name := range []string{
 		"create_task_definition",
 		"create_task_exec_iam_role",
@@ -993,8 +990,8 @@ func TestECSClusterARN(t *testing.T) {
 	})
 	t.Run("link ARN", func(t *testing.T) {
 		res := base()
-		res.Region = ""
-		res.Account = ""
+		res.Region = "eu-west-1"
+		res.Account = "444455556666"
 		res.Links = []inventory.Link{{Relation: "runs_on", TargetType: ecs.TypeCluster, TargetID: built}}
 		assertCluster(t, res, built)
 	})
@@ -1006,8 +1003,8 @@ func TestECSClusterARN(t *testing.T) {
 	})
 	t.Run("attribute ARN", func(t *testing.T) {
 		res := base()
-		res.Region = ""
-		res.Account = ""
+		res.Region = "eu-west-1"
+		res.Account = "444455556666"
 		res.Attributes["cluster"] = built
 		assertCluster(t, res, built)
 	})
@@ -1077,7 +1074,7 @@ func TestECSClusterARN(t *testing.T) {
 		if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
 			t.Fatal(err)
 		}
-		text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+		text := readOut(t, dir, "ecs_service-web-api/main.tf")
 		if strings.Contains(text, "cluster_arn") {
 			t.Fatalf("cluster ARN was written\n%s", text)
 		}
@@ -1090,7 +1087,7 @@ func assertCluster(t *testing.T, res inventory.Resource, arn string) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "ecs_service-web-api/terragrunt.hcl")
+	text := readOut(t, dir, "ecs_service-web-api/main.tf")
 	if !hasAssign(text, "cluster_arn", `"`+arn+`"`) {
 		t.Fatalf("cluster ARN:\n%s", text)
 	}
@@ -1139,7 +1136,7 @@ func TestOmittedLinkAndEmptyAttribute(t *testing.T) {
 	if _, err := generate.Write(dir, inventory.Inventory{Resources: []inventory.Resource{res}}, catalog.Public()); err != nil {
 		t.Fatal(err)
 	}
-	text := readOut(t, dir, "security_group-sg-1/terragrunt.hcl")
+	text := readOut(t, dir, "security_group-sg-1/main.tf")
 	if strings.Contains(text, "vpc_id") || strings.Contains(text, "description") {
 		t.Fatalf("omitted inputs were written\n%s", text)
 	}
@@ -1175,6 +1172,19 @@ func networkInventory() inventory.Inventory {
 			Region:  "us-east-1",
 			Managed: inventory.StatusUnmanaged,
 			Tags:    map[string]string{"Name": "app-a"},
+			Links: []inventory.Link{{
+				Relation:   network.RelationMemberOf,
+				TargetType: network.TypeVPC,
+				TargetID:   "vpc-0abc1111",
+			}},
+		},
+		{
+			Type:    network.TypeSubnet,
+			ID:      "subnet-0abc5555",
+			Account: "111122223333",
+			Region:  "us-east-1",
+			Managed: inventory.StatusUnmanaged,
+			Tags:    map[string]string{"Name": "app-b"},
 			Links: []inventory.Link{{
 				Relation:   network.RelationMemberOf,
 				TargetType: network.TypeVPC,
@@ -1279,6 +1289,7 @@ func ecsService(id, publicIP, count string) inventory.Resource {
 	return inventory.Resource{
 		Type:    ecs.TypeService,
 		ID:      id,
+		Account: "111122223333",
 		Region:  "us-east-1",
 		Managed: inventory.StatusUnmanaged,
 		Attributes: map[string]string{
@@ -1309,6 +1320,7 @@ func albResource(id, scheme string) inventory.Resource {
 		Type:    alb.TypeLoadBalancer,
 		ID:      id,
 		ARN:     "arn:aws:elasticloadbalancing:us-east-1:111122223333:loadbalancer/app/" + id + "/50dc6c495c0c9188",
+		Account: "111122223333",
 		Region:  "us-east-1",
 		Managed: inventory.StatusUnmanaged,
 		Attributes: map[string]string{
@@ -1330,6 +1342,7 @@ func rdsResource() inventory.Resource {
 	return inventory.Resource{
 		Type:    rds.TypeDBInstance,
 		ID:      "db-1",
+		Account: "111122223333",
 		Region:  "us-east-1",
 		Managed: inventory.StatusUnmanaged,
 		Attributes: map[string]string{
@@ -1353,6 +1366,7 @@ func dbSubnetResource() inventory.Resource {
 	return inventory.Resource{
 		Type:    rds.TypeDBSubnetGroup,
 		ID:      "db-subnets",
+		Account: "111122223333",
 		Region:  "us-east-1",
 		Managed: inventory.StatusUnmanaged,
 		Attributes: map[string]string{
@@ -1392,6 +1406,7 @@ func resource(resourceType, id string, status inventory.ManagedStatus, attrs map
 	return inventory.Resource{
 		Type:       resourceType,
 		ID:         id,
+		Account:    "111122223333",
 		Region:     "us-east-1",
 		Managed:    status,
 		Attributes: attrs,
@@ -1463,6 +1478,9 @@ func treeText(t *testing.T, dir string) string {
 	return b.String()
 }
 
+// moduleCode matches a block that a module has and a generated root does not have.
+var moduleCode = regexp.MustCompile(`(?m)^(?:variable|output|data) "|^locals \{`)
+
 func assertNoModuleCode(t *testing.T, dir string) string {
 	t.Helper()
 	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
@@ -1473,11 +1491,15 @@ func assertNoModuleCode(t *testing.T, dir string) string {
 			return nil
 		}
 		name := entry.Name()
-		if name != "terragrunt.hcl" && name != "terragrunt.stack.hcl" {
+		if !strings.HasSuffix(name, ".tf") {
 			t.Errorf("unexpected file %s", path)
 		}
-		if strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json") {
-			t.Errorf("module file %s", path)
+		text, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if moduleCode.Match(text) {
+			t.Errorf("module source in %s", path)
 		}
 		return nil
 	})
@@ -1516,7 +1538,7 @@ func TestRetryAfterPartialWrite(t *testing.T) {
 	dir := t.TempDir()
 	inv := bucketInventory()
 	inv.Resources = append(inv.Resources, roleInventory().Resources...)
-	conflict := filepath.Join(dir, "s3_bucket-logs", "terragrunt.hcl")
+	conflict := filepath.Join(dir, "s3_bucket-logs", "main.tf")
 	if err := os.MkdirAll(filepath.Dir(conflict), 0700); err != nil {
 		t.Fatal(err)
 	}

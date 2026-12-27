@@ -46,7 +46,7 @@ Obey each rule. A person wrote them in the intent file.
 ## Unmanaged resources
 
 No Terraform state in the scanned repository holds these resources.
-Do not write code that creates one of them again. `swale generate -dir out` writes a unit that imports an unmanaged resource, when Swale supports its type.
+Do not write code that creates one of them again. `swale generate -dir out` writes a Terraform root that imports an unmanaged resource, when Swale supports its type.
 
 AWS account not recorded, no Region:
 

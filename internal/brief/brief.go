@@ -187,7 +187,7 @@ func Build(in Input) (Page, error) {
 	list := "swale list -dir " + dir + " -managed "
 	p.Unmanaged = resources(live, inventory.StatusUnmanaged, list,
 		"No Terraform state in the scanned repository holds these resources.",
-		"Do not write code that creates one of them again. `swale generate -dir "+dir+"` writes a unit that imports an unmanaged resource, when Swale supports its type.")
+		"Do not write code that creates one of them again. `swale generate -dir "+dir+"` writes a Terraform root that imports an unmanaged resource, when Swale supports its type.")
 	p.Unknown = resources(live, inventory.StatusUnknown, list,
 		"Swale cannot tell if Terraform manages these resources. Find the owner before you change one of them.")
 	p.Managed = resources(live, inventory.StatusManaged, list,

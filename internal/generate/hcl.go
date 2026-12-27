@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/itstoni0/swale/internal/catalog"
+	"github.com/itstoni0/swale/internal/discover/alb"
+	"github.com/itstoni0/swale/internal/inventory"
 )
 
 type lineValue struct {
@@ -20,10 +23,6 @@ type objectValue struct {
 	attrs []attrValue
 }
 
-type heredocValue struct {
-	body string
-}
-
 type attrValue struct {
 	comments []string
 	name     string
@@ -32,50 +31,113 @@ type attrValue struct {
 
 var hclIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// unitFile renders one unit.
-// children lists the module child addresses to import with the same id.
-// A raw entry has no children.
-func unitFile(entry catalog.Entry, id string, children []string, inputs []attrValue, blocksInResource ...string) string {
-	if entry.Source == "" {
-		block := generateBlock("resource", "main.tf", rawBody(entry.Address, id, inputs, blocksInResource))
-		return renderFile([]string{
-			"Generated unit.",
-			"The catalog has no module for this type.",
-			"This unit imports the resource at the provider address.",
-		}, []string{block})
-	}
-	blocks := []string{terraformBlock(moduleSource(entry))}
-	if len(inputs) > 0 {
-		blocks = append(blocks, inputsBlock(inputs))
-	}
-	imports := make([]string, 0, 1+len(children))
-	for _, address := range append([]string{entry.Address}, children...) {
-		imports = append(imports, importBody(address, id))
-	}
-	blocks = append(blocks, generateBlock("imports", "imports.tf", strings.Join(imports, "\n\n")))
-	comments := []string{
-		"Generated unit.",
-		"This unit imports an existing resource.",
-	}
-	if len(children) > 0 {
-		comments = append(comments, "The unit also imports the resources that the module creates for it.")
-	}
-	return renderFile(comments, blocks)
+// These are the version constraints of a generated root.
+// Each value is the highest minimum of the modules in the public catalog.
+// The provider constraint does not permit the next major version, which can change a default value.
+const (
+	terraformVersion   = ">= 1.11.1"
+	awsProviderVersion = "~> 6.71"
+)
+
+// block is one HCL block.
+type block struct {
+	kind   string
+	labels []string
+	attrs  []attrValue
+	blocks []block
 }
 
-func stackFile(units []string) string {
-	blocks := make([]string, 0, len(units))
-	for _, name := range units {
-		attrs := []attrValue{
-			{name: "source", value: lineValue{text: quoteHCL("./" + name)}},
-			{name: "path", value: lineValue{text: quoteHCL(name)}},
-		}
-		blocks = append(blocks, renderBlock("unit", []string{name}, formatAttrs(attrs, 2)))
+// render returns the block in the format of terraform fmt, without a new line at the end.
+func (b block) render(indent int) string {
+	pad := strings.Repeat(" ", indent)
+	var out strings.Builder
+	out.WriteString(pad + b.kind)
+	for _, label := range b.labels {
+		out.WriteString(" " + quoteHCL(label))
 	}
+	out.WriteString(" {\n")
+	out.WriteString(formatAttrs(b.attrs, indent+2))
+	for i, child := range b.blocks {
+		if i > 0 || len(b.attrs) > 0 {
+			out.WriteByte('\n')
+		}
+		out.WriteString(child.render(indent+2) + "\n")
+	}
+	out.WriteString(pad + "}")
+	return out.String()
+}
+
+// unitFile renders the code of one resource.
+// name is the name of the module block or of the resource block.
+// unitFile also returns the inventory attributes that the code uses.
+func unitFile(res inventory.Resource, entry catalog.Entry, name string) (string, map[string]struct{}, error) {
+	inputs, consumed, err := buildInputs(res, entry)
+	if err != nil {
+		return "", nil, err
+	}
+	id, err := importID(res)
+	if err != nil {
+		return "", nil, err
+	}
+	if entry.Source == "" {
+		var nested []block
+		if res.Type == alb.TypeListener {
+			if nested, err = listenerBlocks(res); err != nil {
+				return "", nil, err
+			}
+		}
+		// The catalog address gives the resource type and an optional index.
+		// The name in the address is not used, because each resource in a root needs a different name.
+		typ, _, _ := strings.Cut(entry.Address, ".")
+		address := typ + "." + name
+		if strings.HasSuffix(entry.Address, "[0]") {
+			address += "[0]"
+			inputs = append([]attrValue{{name: "count", value: lineValue{text: "1"}}}, inputs...)
+		}
+		return renderFile([]string{
+			"This file imports an existing resource.",
+			"The catalog has no module that fits this type.",
+		}, []block{
+			{kind: "resource", labels: []string{typ, name}, attrs: inputs, blocks: nested},
+			importBlock(address, id),
+		}), consumed, nil
+	}
+	children := childImports(res, entry)
+	source := attrValue{name: "source", value: lineValue{text: quoteHCL(moduleSource(entry))}}
+	module := block{kind: "module", labels: []string{name}, attrs: append([]attrValue{source}, inputs...)}
+	blocks := []block{module}
+	for _, address := range append([]string{entry.Address}, children...) {
+		blocks = append(blocks, importBlock("module."+name+"."+address, id))
+	}
+	comments := []string{"This file imports an existing resource."}
+	if len(children) > 0 {
+		comments = append(comments, "The file also imports the resources that the module creates for it.")
+	}
+	return renderFile(comments, blocks), consumed, nil
+}
+
+// providersFile renders the terraform block and the provider block of one root.
+func providersFile(account, region string) string {
 	return renderFile([]string{
-		"Generated stack.",
-		"These units import resources that link to each other.",
-	}, blocks)
+		"Swale writes no backend, because it does not know where the state must be.",
+		"Add a backend to the terraform block before the first apply.",
+		"The provider refuses the credentials of each account that is not in allowed_account_ids.",
+	}, []block{
+		{
+			kind:  "terraform",
+			attrs: []attrValue{{name: "required_version", value: lineValue{text: quoteHCL(terraformVersion)}}},
+			blocks: []block{{kind: "required_providers", attrs: []attrValue{
+				{name: "aws", value: objectValue{attrs: []attrValue{
+					{name: "source", value: lineValue{text: quoteHCL("hashicorp/aws")}},
+					{name: "version", value: lineValue{text: quoteHCL(awsProviderVersion)}},
+				}}},
+			}}},
+		},
+		{kind: "provider", labels: []string{"aws"}, attrs: []attrValue{
+			{name: "region", value: lineValue{text: quoteHCL(region)}},
+			{name: "allowed_account_ids", value: listValue{items: []lineValue{{text: quoteHCL(account)}}}},
+		}},
+	})
 }
 
 func moduleSource(entry catalog.Entry) string {
@@ -85,78 +147,21 @@ func moduleSource(entry catalog.Entry) string {
 	return "git::" + entry.Source + "?ref=" + entry.Version
 }
 
-func terraformBlock(source string) string {
-	attrs := []attrValue{{name: "source", value: lineValue{text: quoteHCL(source)}}}
-	return renderBlock("terraform", nil, formatAttrs(attrs, 2))
-}
-
-func inputsBlock(attrs []attrValue) string {
-	// inputs is an attribute.
-	// The value is an object.
-	// A block named inputs is not valid Terragrunt.
-	return "inputs = {\n" + formatAttrs(attrs, 2) + "}"
-}
-
-func generateBlock(name, path, body string) string {
-	attrs := []attrValue{
-		{name: "path", value: lineValue{text: quoteHCL(path)}},
-		{name: "if_exists", value: lineValue{text: quoteHCL("overwrite_terragrunt")}},
-		{name: "contents", value: heredocValue{body: body}},
-	}
-	return renderBlock("generate", []string{name}, formatAttrs(attrs, 2))
-}
-
-func importBody(address, id string) string {
-	attrs := []attrValue{
+func importBlock(address, id string) block {
+	return block{kind: "import", attrs: []attrValue{
 		{name: "to", value: lineValue{text: address}},
 		{name: "id", value: lineValue{text: quoteHCL(id)}},
-	}
-	return "import {\n" + formatAttrs(attrs, 2) + "}"
+	}}
 }
 
-func rawBody(address, id string, inputs []attrValue, blocks []string) string {
-	base := address
-	if index := strings.Index(base, "["); index >= 0 {
-		base = base[:index]
-		inputs = append([]attrValue{{name: "count", value: lineValue{text: "1"}}}, inputs...)
-	}
-	typ, name, _ := strings.Cut(base, ".")
-	// Join keeps the resource keyword out of a single quoted string.
-	// The repository check rejects that quoted form outside generated files.
-	resource := strings.Join([]string{"resource", quoteHCL(typ), quoteHCL(name)}, " ") + " {\n" + formatAttrs(inputs, 2) + strings.Join(blocks, "") + "}"
-	return resource + "\n\n" + importBody(address, id)
-}
-
-func renderFile(comments, blocks []string) string {
+func renderFile(comments []string, blocks []block) string {
 	var b strings.Builder
 	for _, comment := range comments {
-		b.WriteString("# ")
-		b.WriteString(comment)
-		b.WriteByte('\n')
+		b.WriteString("# " + comment + "\n")
 	}
-	if len(comments) > 0 && len(blocks) > 0 {
-		b.WriteByte('\n')
+	for _, item := range blocks {
+		b.WriteString("\n" + item.render(0) + "\n")
 	}
-	for i, block := range blocks {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(block)
-		b.WriteByte('\n')
-	}
-	return b.String()
-}
-
-func renderBlock(kind string, labels []string, body string) string {
-	var b strings.Builder
-	b.WriteString(kind)
-	for _, label := range labels {
-		b.WriteByte(' ')
-		b.WriteString(quoteHCL(label))
-	}
-	b.WriteString(" {\n")
-	b.WriteString(body)
-	b.WriteString("}")
 	return b.String()
 }
 
@@ -194,9 +199,7 @@ func formatAttrs(attrs []attrValue, indent int) string {
 		}
 		width := 0
 		for _, item := range items[i:j] {
-			if len(item.name) > width {
-				width = len(item.name)
-			}
+			width = max(width, utf8.RuneCountInString(item.name))
 		}
 		for _, item := range items[i:j] {
 			writeAttr(&b, pad, item, width)
@@ -213,10 +216,7 @@ func writeAttr(b *strings.Builder, pad string, item renderedAttr, width int) {
 		b.WriteString(comment)
 		b.WriteByte('\n')
 	}
-	spaces := 0
-	if width > len(item.name) {
-		spaces = width - len(item.name)
-	}
+	spaces := max(0, width-utf8.RuneCountInString(item.name))
 	b.WriteString(pad)
 	b.WriteString(item.name)
 	b.WriteString(strings.Repeat(" ", spaces))
@@ -233,8 +233,6 @@ func renderValue(v any, indent int) (string, []string, bool) {
 	switch typed := v.(type) {
 	case lineValue:
 		return typed.text, nil, true
-	case heredocValue:
-		return renderHeredoc(typed.body)
 	case listValue:
 		return renderList(typed.items)
 	case objectValue:
@@ -242,13 +240,6 @@ func renderValue(v any, indent int) (string, []string, bool) {
 	default:
 		return `""`, nil, true
 	}
-}
-
-func renderHeredoc(body string) (string, []string, bool) {
-	body = strings.NewReplacer("${", "$${", "%{", "%%{").Replace(strings.TrimSuffix(body, "\n"))
-	rest := strings.Split(body, "\n")
-	rest = append(rest, "EOT")
-	return "<<-EOT", rest, true
 }
 
 func renderList(items []lineValue) (string, []string, bool) {

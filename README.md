@@ -1,6 +1,7 @@
 # Swale
 
-Swale writes your Terragrunt units and stacks for you, using modules from whatever catalog you already use.
+Swale writes plain Terraform roots for your unmanaged cloud resources, using modules from whatever catalog you already use.
+It reads the state of repositories that use Terragrunt or plain Terraform.
 
 ## Install and run
 
@@ -15,17 +16,18 @@ From the checkout, run the following commands.
 The script creates two subnets, one application load balancer, one DB instance, one security group, one ECS cluster, and one ECS service in the emulator.
 The load balancer, the DB instance, the security group, the cluster, and the service use values that differ from the module defaults.
 The security group has ingress and egress rules that differ from the AWS defaults.
-A generated security group unit turns off exclusive rules, so an apply does not remove an existing rule.
+The generated code of a security group turns off exclusive rules, so an apply does not remove an existing rule.
 The script also creates two S3 buckets.
 One bucket has versioning with MFA delete, a public access block, and a bucket policy.
 The other bucket has none of these.
 The script also creates one VPC with no tags.
 AWS gives this VPC a default security group, a default network ACL, and a main route table.
-The script then discovers the fixtures, checks the sample repository, grades the inventory, generates units, and checks each fixture plan.
+The script then discovers the fixtures, checks the sample repository, grades the inventory, generates Terraform roots, and runs `terraform plan` on each root.
 Each plan must show only imports.
-The unit for the first bucket also imports the versioning, the public access block, and the bucket policy.
+The root for the first bucket also imports the versioning, the public access block, and the bucket policy.
 The ECS cluster plan can also create one `time_sleep` resource, which makes no AWS call.
-The script also adds two sample units that keep their state in an S3 backend in the emulator.
+The script applies one root with local state, and a new scan must mark each resource of that root as managed.
+The script also adds two sample Terragrunt units that keep their state in an S3 backend in the emulator.
 One unit uses the S3 lock file, and the other unit uses a DynamoDB lock table.
 Each unit manages one bucket.
 A scan without a state profile must fail and name both units.
@@ -119,8 +121,43 @@ The refresh uses the same schedule and the same scan log as `swale watch`.
 A discover tool call and a refresh scan never run at the same time.
 When Swale cannot write to the scan log, the server stops with an error.
 
-Generated stacks use Terragrunt's default `.terragrunt-stack` directory.
-The generated unit sources and the materialized stack have separate paths.
+## Import the unmanaged resources
+
+`swale generate` writes plain Terraform roots into the `units` directory of the output directory.
+Each root imports unmanaged AWS resources, and it holds no Terragrunt code.
+Swale never runs a plan or an apply.
+
+- A resource without links gives one root with the name `<unit>/`.
+  Its code is in `main.tf`.
+- Linked resources of one account and Region give one root together with the name `stack-<unit>/`.
+  Each resource has its own `.tf` file, and one plan shows the full group.
+- A resource type with a module in the catalog gives a `module` block with the pinned source.
+  Each other type gives a `resource` block.
+- The file `providers.tf` holds the `terraform` block and the `provider` block.
+  The provider has the Region and the account ID from the inventory in `region` and `allowed_account_ids`.
+  A plan with the credentials of a different account thus fails.
+- An IAM role is global and has no Region in the inventory.
+  Its provider block has the Region of the IAM control plane, which is `us-east-1` for the standard partition.
+
+Do these steps for each root:
+
+1. Copy the root into your repository.
+2. Add a `backend` block or a `cloud` block to the `terraform` block in `providers.tf` before the first apply.
+   Swale writes no backend, because it does not know where the state must be.
+3. Replace each `replace-me` value.
+   Swale writes this placeholder and a comment for a secret value.
+4. Run `terraform init` and `terraform plan`, and make sure that the plan shows only imports.
+   The ECS cluster module also creates one `time_sleep` resource.
+   Do not apply a plan that changes or replaces a live resource, and correct the code first.
+   The plan of an IAM role or of a load balancer listener can show such a change, because Swale does not read each of their settings.
+5. Commit `.terraform.lock.hcl` together with the root.
+
+Refer to [Plan in a pull request](docs/pull-request-pipeline.md) for a safe path to the apply.
+
+Swale does not replace a file.
+When the directory of a root holds a file, the command fails and writes nothing.
+An earlier release wrote Terragrunt units into the same directory.
+Move them away, or use a new output directory, before you run this release.
 
 ## Check a plan before an apply
 

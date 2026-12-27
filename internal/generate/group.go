@@ -9,15 +9,31 @@ import (
 	"github.com/itstoni0/swale/internal/inventory"
 )
 
+// resKey identifies one resource.
+// The key holds the account and the Region, because one name can exist in each Region.
 type resKey struct {
-	typ string
-	id  string
+	account string
+	region  string
+	typ     string
+	id      string
 }
 
+func keyOf(res inventory.Resource) resKey {
+	return resKey{res.Account, res.Region, res.Type, res.ID}
+}
+
+// targetKey returns the key of the resource that link of res names.
+// A link is to a resource in the same account and Region.
+func targetKey(res inventory.Resource, link inventory.Link) resKey {
+	return resKey{res.Account, res.Region, link.TargetType, link.TargetID}
+}
+
+// components returns the groups of linked resources.
+// Each resource of a group has the same account and Region, because a root has one provider block.
 func components(resources []inventory.Resource) [][]inventory.Resource {
 	index := make(map[resKey]int, len(resources))
 	for i, res := range resources {
-		index[resKey{res.Type, res.ID}] = i
+		index[keyOf(res)] = i
 	}
 	adj := make([][]int, len(resources))
 	for i, res := range resources {
@@ -25,7 +41,7 @@ func components(resources []inventory.Resource) [][]inventory.Resource {
 			if link.Relation != network.RelationMemberOf && link.Relation != network.RelationUses {
 				continue
 			}
-			j, ok := index[resKey{link.TargetType, link.TargetID}]
+			j, ok := index[targetKey(res, link)]
 			if !ok || j == i {
 				continue
 			}
@@ -68,7 +84,7 @@ func components(resources []inventory.Resource) [][]inventory.Resource {
 func stackRoot(members []inventory.Resource) inventory.Resource {
 	memberSet := make(map[resKey]inventory.Resource, len(members))
 	for _, res := range members {
-		memberSet[resKey{res.Type, res.ID}] = res
+		memberSet[keyOf(res)] = res
 	}
 	targets := map[resKey]struct{}{}
 	for _, res := range members {
@@ -76,7 +92,7 @@ func stackRoot(members []inventory.Resource) inventory.Resource {
 			if link.Relation != network.RelationMemberOf {
 				continue
 			}
-			key := resKey{link.TargetType, link.TargetID}
+			key := targetKey(res, link)
 			if _, ok := memberSet[key]; ok {
 				targets[key] = struct{}{}
 			}
@@ -95,29 +111,36 @@ func stackRoot(members []inventory.Resource) inventory.Resource {
 	return candidates[0]
 }
 
+// assignNames gives each resource a different name.
+// The name is a directory name, a file name, and a Terraform identifier.
 func assignNames(resources []inventory.Resource) map[resKey]string {
 	ordered := slices.Clone(resources)
 	slices.SortFunc(ordered, func(a, b inventory.Resource) int {
 		return compareRes(a, b)
 	})
-	used := map[string]int{}
+	used := map[string]bool{}
 	out := make(map[resKey]string, len(ordered))
 	for _, res := range ordered {
 		base := unitName(res)
-		used[base]++
 		name := base
-		if used[base] > 1 {
-			name = base + "-" + strconv.Itoa(used[base])
+		for n := 2; used[name]; n++ {
+			name = base + "-" + strconv.Itoa(n)
 		}
-		out[resKey{res.Type, res.ID}] = name
+		used[name] = true
+		out[keyOf(res)] = name
 	}
 	return out
 }
 
+// unitName returns the name of res from its type and ID.
+// Terraform reads a file whose name ends with _override.tf as an override file and not as a normal file.
+// A name thus does not end with _override.
 func unitName(res inventory.Resource) string {
-	kind := sanitize(strings.TrimPrefix(res.Type, "aws_"))
-	id := sanitize(res.ID)
-	return kind + "-" + id
+	name := sanitize(strings.TrimPrefix(res.Type, "aws_")) + "-" + sanitize(res.ID)
+	if base, ok := strings.CutSuffix(name, "_override"); ok {
+		return base + "-override"
+	}
+	return name
 }
 
 func sanitize(value string) string {
@@ -146,5 +169,11 @@ func compareRes(a, b inventory.Resource) int {
 	if a.Type != b.Type {
 		return strings.Compare(a.Type, b.Type)
 	}
-	return strings.Compare(a.ID, b.ID)
+	if a.ID != b.ID {
+		return strings.Compare(a.ID, b.ID)
+	}
+	if a.Region != b.Region {
+		return strings.Compare(a.Region, b.Region)
+	}
+	return strings.Compare(a.Account, b.Account)
 }

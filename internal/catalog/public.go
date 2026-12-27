@@ -274,6 +274,8 @@ var publicMapping = Mapping{
 				{From: "attribute:network_mode", To: "network_mode"},
 				{From: "attribute:cpu", To: "cpu"},
 				{From: "attribute:memory", To: "memory"},
+				// A plan without this value replaces the task definition.
+				{From: "index:compatibility", To: "requires_compatibilities", Type: TypeList, Convert: ConvertIndexList},
 				{From: "attribute:execution_role_arn", To: "execution_role_arn"},
 				{From: "attribute:task_role_arn", To: "task_role_arn"},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
@@ -379,24 +381,17 @@ var publicMapping = Mapping{
 				{To: "skip_final_snapshot", Type: TypeBool, Literal: "true"},
 			},
 		},
-		// aws_db_subnet_group.this uses count.
-		// The address is aws_db_subnet_group.this[0] when the module creates the group.
-		// Tag v7.2.2, file modules/db_subnet_group/main.tf.
+		// The db_subnet_group module v7.2.2 always sets the Name tag to the group name.
+		// An input cannot remove that tag, so the module changes a live group that does not have it.
 		"aws_db_subnet_group": {
-			Source:  "https://github.com/terraform-aws-modules/terraform-aws-rds.git//modules/db_subnet_group",
-			Version: "v7.2.2",
-			Address: "aws_db_subnet_group.this[0]",
+			Address: "aws_db_subnet_group.this",
 			Inputs: []Input{
-				{From: "id", To: "name", Type: TypeString},
-				{From: "attribute:description", To: "description", Type: TypeString},
+				{From: "id", To: "name"},
+				{From: "attribute:description", To: "description"},
 				{From: "link:uses:aws_subnet", To: "subnet_ids", Type: TypeList, Convert: ConvertLinkList},
-				{From: "region", To: "region", Type: TypeString},
 				{From: "tags", To: "tags", Type: TypeMap, Convert: ConvertStringMap},
-				// use_name_prefix defaults to true.
-				// A true value turns the name into a prefix.
-				// The constant false keeps the inventory name.
-				{To: "use_name_prefix", Type: TypeBool, Literal: "false"},
 			},
+			Reason: "The db_subnet_group module v7.2.2 always sets the Name tag to the group name. An import through the module changes each group that does not have this tag.",
 		},
 	},
 }
