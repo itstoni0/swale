@@ -466,9 +466,20 @@ terraform -chdir="$out/units/$stack" apply -input=false "$out/$stack.tfplan"
 mkdir "$out/applied"
 cp -R "$out/units/$stack" "$out/applied/$stack"
 "$out/swale" discover -repo "$out/applied" -dir "$out/applied-scan"
-if ! "$out/swale" list -dir "$out/applied-scan" -managed managed | jq -e --argjson n "$(find "$out/units/$stack" -name '*.tf' ! -name providers.tf | wc -l)" '
-  (.resources | length) == $n
-'; then
-  echo "The scan did not mark each resource of the applied root $stack as managed." >&2
-  exit 1
-fi
+"$out/swale" list -dir "$out/applied-scan" >"$out/applied.json"
+# check_status makes sure that each resource in the plan of the given root has the given managed status after the scan.
+check_status() {
+  local name="$1" want="$2"
+  if ! jq -e --slurpfile scan "$out/applied.json" --arg want "$want" '
+    [.resource_changes[] | {type, id: .change.importing.id}] as $imports
+    | ($imports | length) > 0
+    and all($imports[]; . as $import
+      | [$scan[0].resources[].resource
+          | select(.type == $import.type and (.id == $import.id or .arn == $import.id)) | .managed] == [$want])
+  ' "$out/$name.plan.json"; then
+    echo "The scan did not mark each resource of the root $name as $want." >&2
+    exit 1
+  fi
+}
+check_status "$stack" managed
+check_status "stack-vpc-$vpc_new" unmanaged
