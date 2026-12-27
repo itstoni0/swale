@@ -1,11 +1,7 @@
-# Generated unit.
-# This unit imports an existing resource.
+# This file imports an existing resource.
 
-terraform {
-  source = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0"
-}
-
-inputs = {
+module "vpc-vpc-0abc1111" {
+  source                        = "git::https://github.com/terraform-aws-modules/terraform-aws-vpc.git?ref=v6.9.0"
   cidr                          = "10.1.0.0/16"
   enable_dns_hostnames          = false
   enable_dns_support            = true
@@ -17,13 +13,7 @@ inputs = {
   tags                          = { Name = "app" }
 }
 
-generate "imports" {
-  path      = "imports.tf"
-  if_exists = "overwrite_terragrunt"
-  contents  = <<-EOT
 import {
-  to = aws_vpc.this[0]
+  to = module.vpc-vpc-0abc1111.aws_vpc.this[0]
   id = "vpc-0abc1111"
-}
-EOT
 }

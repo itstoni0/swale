@@ -1,12 +1,8 @@
-# Generated unit.
-# This unit imports an existing resource.
-# The unit also imports the resources that the module creates for it.
+# This file imports an existing resource.
+# The file also imports the resources that the module creates for it.
 
-terraform {
-  source = "git::https://github.com/terraform-aws-modules/terraform-aws-s3-bucket.git?ref=v5.18.0"
-}
-
-inputs = {
+module "s3_bucket-logs" {
+  source                           = "git::https://github.com/terraform-aws-modules/terraform-aws-s3-bucket.git?ref=v5.18.0"
   attach_policy                    = true
   attach_public_policy             = true
   block_public_acls                = true
@@ -21,28 +17,22 @@ inputs = {
   versioning                       = { mfa_delete = "Disabled", status = "Enabled" }
 }
 
-generate "imports" {
-  path      = "imports.tf"
-  if_exists = "overwrite_terragrunt"
-  contents  = <<-EOT
 import {
-  to = aws_s3_bucket.this[0]
+  to = module.s3_bucket-logs.aws_s3_bucket.this[0]
   id = "logs"
 }
 
 import {
-  to = aws_s3_bucket_versioning.this[0]
+  to = module.s3_bucket-logs.aws_s3_bucket_versioning.this[0]
   id = "logs"
 }
 
 import {
-  to = aws_s3_bucket_public_access_block.this[0]
+  to = module.s3_bucket-logs.aws_s3_bucket_public_access_block.this[0]
   id = "logs"
 }
 
 import {
-  to = aws_s3_bucket_policy.this[0]
+  to = module.s3_bucket-logs.aws_s3_bucket_policy.this[0]
   id = "logs"
-}
-EOT
 }

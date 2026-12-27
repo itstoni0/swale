@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -1115,6 +1116,9 @@ func TestMergeOntoEmptyBase(t *testing.T) {
 	}
 }
 
+// moduleDeclaration matches a block that module source has and that a generated root does not have.
+var moduleDeclaration = regexp.MustCompile(`(?m)^\s*(?:variable|output)\s+"`)
+
 func TestRepositoryHasNoModuleSource(t *testing.T) {
 	root := repoRoot(t)
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -1132,8 +1136,11 @@ func TestRepositoryHasNoModuleSource(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		inTestData := rel == "testdata" || strings.HasPrefix(rel, "testdata"+string(filepath.Separator))
-		if !inTestData && (strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json")) {
+		relSlash := filepath.ToSlash(rel)
+		// A golden root is the expected output of swale generate.
+		// It calls a pinned module or declares one provider resource, and it is not module source.
+		golden := strings.HasPrefix(relSlash, "internal/generate/testdata/golden/")
+		if !golden && !strings.HasPrefix(relSlash, "testdata/") && (strings.HasSuffix(name, ".tf") || strings.HasSuffix(name, ".tf.json")) {
 			t.Errorf("module source file %s", path)
 		}
 		text, err := os.ReadFile(path)
@@ -1143,13 +1150,15 @@ func TestRepositoryHasNoModuleSource(t *testing.T) {
 		if strings.Contains(string(text), "\u2014") {
 			t.Errorf("em dash in %s", path)
 		}
-		// A generated raw unit writes a provider resource address.
-		// That file is not catalog module source.
+		// Each module declares a variable or an output, and a generated root never does.
+		// This check thus finds module source in a golden directory.
+		if golden && moduleDeclaration.Match(text) {
+			t.Errorf("module source in the golden file %s", path)
+		}
 		// The root for the pipeline test holds only terraform_data, which is a part of Terraform.
 		// The check still rejects a resource block in every other file.
 		if strings.Contains(string(text), "res"+"ource "+string('"')) {
-			relSlash := filepath.ToSlash(rel)
-			if !strings.HasPrefix(relSlash, "internal/generate/testdata/") && relSlash != "testdata/pipeline/main.tf" {
+			if !golden && relSlash != "testdata/pipeline/main.tf" {
 				t.Errorf("terraform resource block in %s", path)
 			}
 		}
@@ -1326,6 +1335,7 @@ func publicEntries() map[string]catalog.Entry {
 				{From: "attribute:network_mode", To: "network_mode"},
 				{From: "attribute:cpu", To: "cpu"},
 				{From: "attribute:memory", To: "memory"},
+				{From: "index:compatibility", To: "requires_compatibilities", Type: catalog.TypeList, Convert: catalog.ConvertIndexList},
 				{From: "attribute:execution_role_arn", To: "execution_role_arn"},
 				{From: "attribute:task_role_arn", To: "task_role_arn"},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
@@ -1405,17 +1415,14 @@ func publicEntries() map[string]catalog.Entry {
 			},
 		},
 		rds.TypeDBSubnetGroup: {
-			Source:  "https://github.com/terraform-aws-modules/terraform-aws-rds.git//modules/db_subnet_group",
-			Version: "v7.2.2",
-			Address: "aws_db_subnet_group.this[0]",
+			Address: "aws_db_subnet_group.this",
 			Inputs: []catalog.Input{
-				{From: "id", To: "name", Type: catalog.TypeString},
-				{From: "attribute:description", To: "description", Type: catalog.TypeString},
+				{From: "id", To: "name"},
+				{From: "attribute:description", To: "description"},
 				{From: "link:" + network.RelationUses + ":" + network.TypeSubnet, To: "subnet_ids", Type: catalog.TypeList, Convert: catalog.ConvertLinkList},
-				{From: "region", To: "region", Type: catalog.TypeString},
 				{From: "tags", To: "tags", Type: catalog.TypeMap, Convert: catalog.ConvertStringMap},
-				{To: "use_name_prefix", Type: catalog.TypeBool, Literal: "false"},
 			},
+			Reason: "The db_subnet_group module v7.2.2 always sets the Name tag to the group name. An import through the module changes each group that does not have this tag.",
 		},
 	}
 }

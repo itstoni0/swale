@@ -125,7 +125,8 @@ type Entry struct {
 	Version string
 	// Address is the resource address.
 	// For a module, Address is the address inside the module.
-	// For a raw provider resource, Address is the address in the unit.
+	// For a raw provider resource, Address gives the resource type and the optional count index.
+	// The generated root uses a different resource name, because two resources in one root need different names.
 	// Address is empty when the entry only stores a module source.
 	Address string
 	// Inputs maps inventory values to module input names.

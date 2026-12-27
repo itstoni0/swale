@@ -1,4 +1,4 @@
-// Command swale discovers cloud resources and prepares local import units.
+// Command swale discovers cloud resources and writes local Terraform roots that import them.
 package main
 
 import (
@@ -137,7 +137,7 @@ func current(ctx context.Context, path string) (inventory.Inventory, error) {
 
 func (w workspace) server() *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "swale", Version: "0.1.0"}, nil)
-	for _, tool := range []struct{ name, description string }{{"discover", "Scan the resources of an AWS account and Region or of a Google Cloud project into the versioned inventory store and record removals."}, {"report", "Grade the current inventory and write JSON and Markdown reports."}, {"generate", "Generate Terragrunt units for unmanaged resources."}} {
+	for _, tool := range []struct{ name, description string }{{"discover", "Scan the resources of an AWS account and Region or of a Google Cloud project into the versioned inventory store and record removals."}, {"report", "Grade the current inventory and write JSON and Markdown reports."}, {"generate", "Write plain Terraform roots that import the unmanaged AWS resources. The tool runs no plan and no apply, and it does not replace a file."}} {
 		mcp.AddTool(server, &mcp.Tool{Name: tool.name, Description: tool.description}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 			result, err := w.run(ctx, tool.name)
 			return nil, result, err

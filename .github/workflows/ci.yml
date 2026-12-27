@@ -115,9 +115,10 @@ jobs:
           echo "The measured value is ${total}."
           echo "The threshold is ${threshold}."
 
-  # Check the generated Terragrunt files with a pinned Terragrunt release.
+  # Check the format of the Terragrunt sample repository with a pinned Terragrunt release.
+  # Check the format of the generated Terraform roots and validate them.
   # This job is separate from the test job.
-  # The test job does not install Terragrunt.
+  # The test job does not install Terragrunt or Terraform.
   hcl:
     runs-on: ubuntu-latest
     env:
@@ -162,8 +163,8 @@ jobs:
         with:
           terraform_version: "1.13.5"
           terraform_wrapper: false
-      - name: Validate generated units
-        run: scripts/validate-units.sh
+      - name: Validate generated roots
+        run: scripts/validate-roots.sh
 
   # Run the smoke check against a local AWS Emulator.
   # This job uses dummy credentials only. It reads no secret.

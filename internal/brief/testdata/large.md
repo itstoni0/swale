@@ -47,7 +47,7 @@ Obey each rule. A person wrote them in the intent file.
 ## Unmanaged resources
 
 No Terraform state in the scanned repository holds these resources.
-Do not write code that creates one of them again. `swale generate -dir out` writes a unit that imports an unmanaged resource, when Swale supports its type.
+Do not write code that creates one of them again. `swale generate -dir out` writes a Terraform root that imports an unmanaged resource, when Swale supports its type.
 
 AWS account not recorded, no Region:
 
@@ -276,7 +276,7 @@ AWS account `000000000001`, no Region:
 
 A Terraform state in the scanned repository holds these resources. It can be the state of a different stack.
 
-This page shows 772 of 1802. This command shows all: `swale list -dir out -managed managed`
+This page shows 771 of 1802. This command shows all: `swale list -dir out -managed managed`
 
 AWS account `000000000001`, Region `us-east-1`:
 
@@ -1051,7 +1051,6 @@ AWS account `000000000001`, Region `us-east-1`:
 - `aws_subnet/subnet-0864`
 - `aws_subnet/subnet-0865`
 - `aws_subnet/subnet-0866`
-- `aws_subnet/subnet-0867`
 
 ## Last changes in the ledger
 

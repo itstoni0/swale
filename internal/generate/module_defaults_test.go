@@ -223,7 +223,8 @@ func writeOne(t *testing.T, res inventory.Resource) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Files) != 1 {
+	// The other file is providers.tf.
+	if len(report.Files) != 2 {
 		t.Fatalf("files = %#v", report.Files)
 	}
 	return readOut(t, dir, report.Files[0])

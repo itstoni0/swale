@@ -3,6 +3,8 @@
     {
       "type": "aws_subnet",
       "id": "subnet-a",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "cidr_block": "10.0.1.0/24"
@@ -18,6 +20,8 @@
     {
       "type": "aws_route_table",
       "id": "rtb-a",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {},
       "links": [
@@ -31,6 +35,8 @@
     {
       "type": "aws_internet_gateway",
       "id": "igw-a",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {},
       "links": [
@@ -44,6 +50,8 @@
     {
       "type": "aws_nat_gateway",
       "id": "nat-a",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "connectivity_type": "public",
@@ -60,13 +68,15 @@
     {
       "type": "aws_lb_target_group",
       "id": "app",
+      "arn": "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "protocol": "HTTP",
         "port": "80",
         "target_type": "ip"
       },
-      "arn": "arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc",
       "links": [
         {
           "relation": "member_of",
@@ -78,6 +88,8 @@
     {
       "type": "aws_lb_listener",
       "id": "listener-a",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "load_balancer_arn": "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc",
@@ -89,16 +101,21 @@
     {
       "type": "aws_ecs_task_definition",
       "id": "app:1",
+      "arn": "task-app",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "family": "app",
-        "container_definitions": "[{\"name\":\"app\",\"image\":\"app:v1\"}]"
-      },
-      "arn": "task-app"
+        "container_definitions": "[{\"name\":\"app\",\"image\":\"app:v1\"}]",
+        "compatibility_1": "FARGATE"
+      }
     },
     {
       "type": "aws_ecs_service",
       "id": "cluster/app",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "load_balancer_bindings": "{\"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\": {\"container_name\": \"app\", \"container_port\": 80, \"target_group_arn\": \"arn:aws:elasticloadbalancing:us-east-1::targetgroup/demo/abc\"}}",
@@ -110,6 +127,8 @@
     {
       "type": "aws_ecs_cluster",
       "id": "demo",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "capacity_provider_1": "FARGATE",
@@ -117,12 +136,14 @@
         "configuration": "{}",
         "container_insights": "disabled",
         "default_capacity_provider_strategy": "[{\"capacity_provider\":\"FARGATE\",\"weight\":1,\"base\":0}]"
-      },
-      "region": "us-east-1"
+      }
     },
     {
       "type": "aws_lb",
       "id": "demo",
+      "arn": "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "scheme": "internal",
@@ -130,8 +151,6 @@
         "deletion_protection": "false",
         "drop_invalid_header_fields": "false"
       },
-      "region": "us-east-1",
-      "arn": "arn:aws:elasticloadbalancing:us-east-1::loadbalancer/app/demo/abc",
       "links": [
         {
           "relation": "uses",
@@ -143,6 +162,8 @@
     {
       "type": "aws_db_instance",
       "id": "demo",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "engine": "postgres",
@@ -152,17 +173,17 @@
         "auto_minor_version_upgrade": "false",
         "copy_tags_to_snapshot": "false",
         "iam_database_authentication_enabled": "true"
-      },
-      "region": "us-east-1"
+      }
     },
     {
       "type": "aws_db_subnet_group",
       "id": "demo",
+      "account": "111122223333",
+      "region": "us-east-1",
       "managed": "unmanaged",
       "attributes": {
         "description": "database subnets"
       },
-      "region": "us-east-1",
       "links": [
         {
           "relation": "uses",

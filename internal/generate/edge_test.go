@@ -17,7 +17,7 @@ func TestRendererDefensiveBranches(t *testing.T) {
 	}
 	text, ok := oneLineObject([]attrValue{{
 		name:  "bad",
-		value: heredocValue{body: "x"},
+		value: listValue{},
 	}})
 	if ok || text != "" {
 		t.Fatalf("object = %q %v", text, ok)
@@ -93,7 +93,7 @@ func TestWriteOneReportsFileErrors(t *testing.T) {
 			openExclusive = func(string) (exclusiveFile, error) {
 				return test.file, nil
 			}
-			err := writeOne(filepath.Join(t.TempDir(), "unit", "terragrunt.hcl"), "keep\n")
+			err := writeOne(filepath.Join(t.TempDir(), "root", "main.tf"), "keep\n")
 			if err == nil {
 				t.Fatal("writeOne succeeded")
 			}
@@ -127,7 +127,7 @@ func TestListenerActionBlocks(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || len(blocks) != 1 || !strings.Contains(blocks[0], tc.want) {
+		if err != nil || len(blocks) != 1 || !strings.Contains(blocks[0].render(2), tc.want) {
 			t.Fatalf("%v %v", blocks, err)
 		}
 	}

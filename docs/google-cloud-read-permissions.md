@@ -159,7 +159,7 @@ Terragrunt can still find the credential file of the gcloud CLI under the home d
 A unit with a `gcs` backend can use only that file.
 When Swale cannot read the state of a unit, the scan fails, writes nothing, and names the unit.
 
-## Reports and generated units
+## Reports and generated roots
 
 `swale report` grades the API keys, the service account keys, and the members of the IAM policy.
 Refer to the [Google Cloud rules](../standards/gcp.md).
@@ -173,4 +173,4 @@ A scan log from an earlier release does not record them, so each rule gives a no
 When a scan does not read a type, the report also grades the resources of that type from the earlier scan.
 
 The catalog has no entry for Google Cloud.
-When the store holds an unmanaged Google Cloud resource, `swale generate` writes the AWS units, names each type without an entry, and exits with status 1.
+When the store holds an unmanaged Google Cloud resource, `swale generate` writes the AWS roots, names each type without an entry, and exits with status 1.

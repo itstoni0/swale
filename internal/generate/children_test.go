@@ -34,7 +34,8 @@ var bucketChildren = []bucketChild{
 	{address: "aws_s3_bucket_policy.this[0]", attribute: "bucket_policy", value: `{"Version":"2012-10-17","Statement":[]}`, toggle: "attach_policy"},
 }
 
-var importTo = regexp.MustCompile(`(?m)^  to = (\S+)$`)
+// importTo matches the address of an import block and captures the address inside the module.
+var importTo = regexp.MustCompile(`(?m)^  to = module\.[a-z][a-z0-9_-]*\.(\S+)$`)
 var importID = regexp.MustCompile(`(?m)^  id = (\S+)$`)
 
 // TestBucketChildrenImportWhenPresent checks each subset of the child resources.

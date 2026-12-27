@@ -6,7 +6,7 @@
 # One bucket has versioning, MFA delete, a public access block, and a policy.
 # The other bucket has none of these.
 # One more fixture is a new VPC with no Name tag and with its default resources.
-# Each generated unit must plan only its import.
+# Each generated Terraform root must plan only its imports.
 # Two sample units keep their state in an S3 backend.
 # Swale reads that state only through a separate state profile.
 set -euo pipefail
@@ -316,72 +316,170 @@ for unit in "${remote_units[@]}"; do
   fi
 done
 "$out/swale" report -dir "$out" >/dev/null
-"$out/swale" generate -dir "$out"
+"$out/swale" generate -dir "$out" | tee "$out/generate.json"
 
-# check_unit plans one generated unit.
-# The plan must import only the given ID and must change nothing.
-# The optional fourth argument is the number of import blocks with that ID. The default is 1.
-# The optional fifth argument is the address of one local resource that the plan can create.
+# The output is plain Terraform in the format of terraform fmt.
+if [ -n "$(find "$out/units" -type f ! -name '*.tf')" ] || grep -rilF terragrunt "$out/units"; then
+  echo "swale generate wrote something that is not plain Terraform." >&2
+  exit 1
+fi
+terraform fmt -check -recursive "$out/units"
+
+# Each resource in the inventory has one unit, or the report tells why there is none.
+# Each root has one providers.tf file, and each other file is one unit.
+units="$(jq '(.Files | length) - (.Roots | length)' "$out/generate.json")"
+skipped="$(jq '.Skipped | length' "$out/generate.json")"
+found="$("$out/swale" list -dir "$out" | jq '.resources | length')"
+if [ "$((units + skipped))" != "$found" ]; then
+  echo "The inventory has $found resources, but generate wrote $units units and skipped $skipped resources." >&2
+  exit 1
+fi
+
+export TF_IN_AUTOMATION=1 TF_PLUGIN_CACHE_DIR="$out/providers"
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+# check_root plans one generated root.
+# The plan must import each ID that the root has in an import block, must import nothing more, and must change nothing.
+# The optional second argument is the address of one local resource that the plan can create.
 # A local resource, for example time_sleep, makes no AWS call.
-check_unit() {
-  local name="$1" id="$2" label="$3" imports="${4:-1}" local_create="${5:-}" unit
-  unit="$(find "$out/units" -type d -name "$name")"
-  (
-    cd "${unit:?missing generated unit $name}"
-    terragrunt init -input=false
-    terragrunt validate
-    terragrunt plan -input=false -out="$out/$label.tfplan"
-    terragrunt show -json "$out/$label.tfplan" >"$out/$label.plan.json"
-    if ! jq -e --arg id "$id" --argjson n "$imports" --arg local "$local_create" '
-      ([.resource_changes[] | select(.change.importing) | .change.importing.id] == [range($n) | $id])
-      and all(.resource_changes[]; .change.actions == ["no-op"]
-        or ($local != "" and .address == $local and .change.actions == ["create"]))
-    ' "$out/$label.plan.json"; then
-      # Show each change and the names of the attributes that change.
-      # The output does not show attribute values.
-      jq '[.resource_changes[] | select(.change.actions != ["no-op"] or (.change.importing | not)) | {
-        address,
-        actions: .change.actions,
-        importing: (.change.importing.id // null),
-        changed: (if (.change.before | type) == "object" and (.change.after | type) == "object"
-          then [.change.before as $b | .change.after | to_entries[] | select($b[.key] != .value) | .key]
-          else null end)
-      }]' "$out/$label.plan.json" >&2
-      echo "The plan for $name does not show only the import of $id." >&2
-      exit 1
-    fi
-  )
+check_root() {
+  local name="$1" local_create="${2:-}" dir="$out/units/$1" plan="$out/$1.plan.json" ids
+  terraform -chdir="$dir" init -input=false
+  terraform -chdir="$dir" validate
+  terraform -chdir="$dir" plan -input=false -out="$out/$name.tfplan"
+  terraform -chdir="$dir" show -json "$out/$name.tfplan" >"$plan"
+  ids="$(sed -n 's/^  id = \(".*"\)$/\1/p' "$dir"/*.tf | jq -s 'sort')"
+  if ! jq -e --argjson ids "$ids" --arg local "$local_create" '
+    ($ids | length) > 0
+    and ([.resource_changes[] | select(.change.importing) | .change.importing.id] | sort) == $ids
+    and all(.resource_changes[]; (.change.importing and .change.actions == ["no-op"])
+      or ($local != "" and .address == $local and .change.actions == ["create"]))
+  ' "$plan"; then
+    # Show each change and the names of the attributes that change.
+    # The output does not show attribute values.
+    jq '[.resource_changes[] | select(.change.actions != ["no-op"] or (.change.importing | not)) | {
+      address,
+      actions: .change.actions,
+      importing: (.change.importing.id // null),
+      changed: (if (.change.before | type) == "object" and (.change.after | type) == "object"
+        then [.change.before as $b | .change.after | to_entries[] | select($b[.key] != .value) | .key]
+        else null end)
+    }]' "$plan" >&2
+    echo "The plan for the root $name does not show only its imports." >&2
+    exit 1
+  fi
 }
 
-for id in "${ids[@]}"; do
-  check_unit "subnet-$id" "$id" "$id"
-done
-check_unit "lb-$lb_name" "$lb_arn" "lb-$lb_name"
-check_unit "db_instance-$db_name" "$db_name" "db_instance-$db_name"
-check_unit "security_group-$sg_id" "$sg_id" "security_group-$sg_id"
+# check_unit makes sure that exactly one plan imports the given ID at the addresses of the given unit.
+# The optional third argument is the number of imports with that ID. The default is 1.
+check_unit() {
+  local name="$1" id="$2" imports="${3:-1}"
+  if ! jq -es --arg name "$name" --arg id "$id" --argjson n "$imports" '
+    [.[].resource_changes[]
+      | select((.address | startswith("module." + $name + ".")) or (.address | endswith("." + $name)))
+      | select(.change.importing) | .change.importing.id] == [range($n) | $id]
+  ' "$out"/*.plan.json; then
+    echo "The plans do not show $imports imports of $id for the unit $name." >&2
+    exit 1
+  fi
+}
 
 # The provider reads bucket tags through S3 Control when it knows the account ID.
 # S3 Control puts the account ID in front of the endpoint host name.
 # The emulator certificate does not cover that name, so the call fails.
 # Without an account ID, the provider reads the tags through S3 GetBucketTagging.
+# The provider cannot check allowed_account_ids without an account ID, so the file also removes that argument.
 # This file is for the emulator only.
-# Swale does not write it into a unit.
-for bucket in "$s3_versioned" "$s3_plain"; do
-  unit="$(find "$out/units" -type d -name "s3_bucket-$bucket")"
-  cat >"${unit:?missing generated unit s3_bucket-$bucket}/emulator_provider.tf" <<'HCL'
+# Swale does not write it into a root.
+# The other roots, and the test with a different account below, use the provider block as Swale writes it.
+for dir in "$out"/units/s3_bucket-*; do
+  cat >"$dir/emulator_override.tf" <<'HCL'
 provider "aws" {
+  allowed_account_ids         = null
   skip_credentials_validation = true
   skip_requesting_account_id  = true
 }
 HCL
 done
+
+# The emulator lists a DB subnet group with the name default, but it does not find the group when a caller reads its tags.
+# The provider reads the tags, so the plan of that root cannot succeed in the emulator.
+# The script skips the plan only while the emulator has this fault.
+default_group="arn:aws:rds:us-east-1:$(aws --endpoint-url "$endpoint" sts get-caller-identity --query Account --output text):subgrp:default"
+if aws --endpoint-url "$endpoint" rds list-tags-for-resource --resource-name "$default_group" >/dev/null 2>"$out/default-group.err"; then
+  echo "The emulator finds the tags of the default DB subnet group. Remove the exception from this script." >&2
+  exit 1
+fi
+grep -qF DBSubnetGroupNotFoundFault "$out/default-group.err"
+
+while IFS= read -r root; do
+  if [ "$root" = db_subnet_group-default ]; then
+    echo "Skip the plan of $root, because the emulator does not find its tags." >&2
+    continue
+  fi
+  # The ecs cluster module always creates aws_ecs_cluster_capacity_providers and time_sleep.
+  # The unit imports the capacity providers with the cluster name.
+  # time_sleep is a local resource with no import.
+  if [ "$root" = "ecs_cluster-$ecs_name" ]; then
+    check_root "$root" "module.$root.time_sleep.this[0]"
+  else
+    check_root "$root"
+  fi
+done < <(jq -r '.Roots[]' "$out/generate.json")
+
+for id in "${ids[@]}"; do
+  check_unit "subnet-$id" "$id"
+done
+check_unit "lb-$lb_name" "$lb_arn"
+check_unit "db_instance-$db_name" "$db_name"
+check_unit "db_subnet_group-$db_name" "$db_name"
+check_unit "ecs_task_definition-$ecs_name-1" "$task_arn"
+check_unit "security_group-$sg_id" "$sg_id"
 # The versioned bucket unit imports the bucket, versioning, the public access block, and the policy.
-check_unit "s3_bucket-$s3_versioned" "$s3_versioned" "s3_bucket-$s3_versioned" 4
+check_unit "s3_bucket-$s3_versioned" "$s3_versioned" 4
 # The plain bucket unit imports only the bucket and creates no public access block.
-check_unit "s3_bucket-$s3_plain" "$s3_plain" "s3_bucket-$s3_plain"
-check_unit "vpc-$vpc_new" "$vpc_new" "vpc-$vpc_new"
-# The ecs cluster module always creates aws_ecs_cluster_capacity_providers and time_sleep.
-# The unit imports the capacity providers with the cluster name.
-# time_sleep is a local resource with no import.
-check_unit "ecs_cluster-$ecs_name" "$ecs_name" "ecs_cluster-$ecs_name" 2 "time_sleep.this[0]"
-check_unit "ecs_service-$ecs_name-$ecs_name" "$ecs_name/$ecs_name" "ecs_service-$ecs_name"
+check_unit "s3_bucket-$s3_plain" "$s3_plain"
+check_unit "vpc-$vpc_new" "$vpc_new"
+check_unit "ecs_cluster-$ecs_name" "$ecs_name" 2
+check_unit "ecs_service-$ecs_name-$ecs_name" "$ecs_name/$ecs_name"
+
+# A plan with the credentials of a different account must fail.
+# The emulator always has the same account, so the test changes the account ID in a copy of one root.
+stack="stack-vpc-$vpc"
+mkdir "$out/other-account"
+cp "$out/units/$stack/"*.tf "$out/other-account"
+sed -i 's/allowed_account_ids = .*/allowed_account_ids = ["111122223333"]/' "$out/other-account/providers.tf"
+terraform -chdir="$out/other-account" init -input=false >/dev/null
+if terraform -chdir="$out/other-account" plan -input=false >/dev/null 2>"$out/other-account.err"; then
+  echo "A plan for a different account did not fail." >&2
+  exit 1
+fi
+if ! grep -qF "AWS account ID not allowed" "$out/other-account.err"; then
+  cat "$out/other-account.err" >&2
+  echo "The plan for a different account failed for a different reason." >&2
+  exit 1
+fi
+
+# After an apply with local state, a scan of the generated root marks each of its resources as managed.
+# This setup applies the checked plan with the fixture credentials, not with Swale.
+terraform -chdir="$out/units/$stack" apply -input=false "$out/$stack.tfplan"
+mkdir "$out/applied"
+cp -R "$out/units/$stack" "$out/applied/$stack"
+"$out/swale" discover -repo "$out/applied" -dir "$out/applied-scan"
+"$out/swale" list -dir "$out/applied-scan" >"$out/applied.json"
+# check_status makes sure that each resource in the plan of the given root has the given managed status after the scan.
+check_status() {
+  local name="$1" want="$2"
+  if ! jq -e --slurpfile scan "$out/applied.json" --arg want "$want" '
+    [.resource_changes[] | {type, id: .change.importing.id}] as $imports
+    | ($imports | length) > 0
+    and all($imports[]; . as $import
+      | [$scan[0].resources[].resource
+          | select(.type == $import.type and (.id == $import.id or .arn == $import.id)) | .managed] == [$want])
+  ' "$out/$name.plan.json"; then
+    echo "The scan did not mark each resource of the root $name as $want." >&2
+    exit 1
+  fi
+}
+check_status "$stack" managed
+check_status "stack-vpc-$vpc_new" unmanaged

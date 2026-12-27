@@ -47,7 +47,7 @@ func TestSecurityGroupUnitKeepsExistingRules(t *testing.T) {
 					t.Fatalf("unit contains %q\n%s", absent, text)
 				}
 			}
-			if strings.Count(text, "import {") != 1 || !strings.Contains(text, "to = aws_security_group.this[0]") {
+			if strings.Count(text, "import {") != 1 || !strings.Contains(text, "to = module.security_group-sg-1.aws_security_group.this[0]") {
 				t.Fatalf("unit must import only the security group\n%s", text)
 			}
 		})
